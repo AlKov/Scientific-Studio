@@ -1,0 +1,9 @@
+Flask>=3,<4
+faster-whisper==1.2.1
+striprtf
+python-docx
+defusedxml
+Pillow
+reportlab
+av==16.1.0
+imageio-ffmpeg==0.6.0
