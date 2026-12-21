@@ -1,0 +1,21 @@
+{
+  "name": "scientific-studio",
+  "version": "1.0.0",
+  "description": "Narrative-driven local illustration and video editor",
+  "scripts": {
+    "start": "sh launch.sh",
+    "test": "mkdir -p evidence && node test.cjs && .venv/bin/python verify.py && node subset.cjs"
+  },
+  "license": "UNLICENSED",
+  "type": "commonjs",
+  "dependencies": {
+    "konva": "^9.3.22",
+    "lucide-static": "^1.94.0"
+  },
+  "devDependencies": {
+    "mespeak": "^2.0.2",
+    "prettier": "^3.10.3",
+    "playwright": "^1.66.1"
+  },
+  "private": true
+}

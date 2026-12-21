@@ -1,0 +1,10 @@
+.venv/
+.clean/
+node_modules/
+data*/
+model/
+public/
+__pycache__/
+*.studio
+evidence/
+.DS_Store

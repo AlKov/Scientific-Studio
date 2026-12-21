@@ -1,0 +1,378 @@
+import os, json, re, io, tempfile, subprocess, sqlite3, uuid, hashlib, base64, wave, zipfile, threading, time
+from pathlib import Path
+from flask import Flask, request, send_file, send_from_directory, abort
+from defusedxml.ElementTree import fromstring
+from PIL import Image
+from reportlab.pdfgen.canvas import Canvas
+from reportlab.lib.utils import ImageReader
+from werkzeug.exceptions import HTTPException
+
+os.umask(0o077)
+root = Path(os.environ.get("STUDIO_HOME", "data")).resolve()
+root.mkdir(exist_ok=True, parents=True)
+app = Flask(__name__, static_folder="web", static_url_path="/web")
+app.config.update(
+    MAX_CONTENT_LENGTH=512 * 1024**2, TRUSTED_HOSTS=["localhost", "127.0.0.1"]
+)
+
+
+def db():
+    return sqlite3.connect(root / "studio.db", timeout=15)
+
+
+with db() as c:
+    c.execute(
+        "create table if not exists docs(id text primary key, doc text, previous text, modified real)"
+    )
+    c.execute("create table if not exists assets(id text primary key, doc text)")
+    c.execute("pragma user_version=1")
+
+
+@app.before_request
+def guard():
+    if request.method == "POST" and request.headers.get("X-Studio") != "1":
+        abort(403)
+    if request.headers.get("Sec-Fetch-Site") == "cross-site":
+        abort(403)
+
+
+@app.after_request
+def headers(r):
+    r.headers.update(
+        {
+            "X-Content-Type-Options": "nosniff",
+            "X-Frame-Options": "DENY",
+            "Content-Security-Policy": "default-src 'self'; img-src 'self' data: blob: https: http://127.0.0.1:8766; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self' data: https: http://127.0.0.1:8766; object-src 'none'",
+        }
+    )
+    return r
+
+
+@app.errorhandler(Exception)
+def error(e):
+    return str(e), e.code if isinstance(e, HTTPException) else 400
+
+
+@app.get("/")
+def index():
+    return send_from_directory("web", "index.html")
+
+
+@app.get("/bundle-status")
+def bundle_status():
+    path = Path(__file__).resolve().parent.parent / "output" / "Scientific-Studio.zip"
+    return {"available": path.is_file()}
+
+
+@app.get("/download-source")
+def download_source():
+    archive = Path(__file__).resolve().parent.parent / "output" / "Scientific-Studio.zip"
+    if not archive.is_file():
+        abort(404)
+    return send_file(archive, as_attachment=True)
+
+
+@app.get("/konva")
+def konva():
+    return send_from_directory("node_modules/konva", "konva.min.js")
+
+
+@app.get("/icon/<name>")
+def icon(name):
+    return send_from_directory("node_modules/lucide-static/icons", name + ".svg")
+
+
+@app.get("/projects")
+def projects():
+    out = []
+    for k, d in db().execute("select id,doc from docs order by modified desc"):
+        try:
+            name = json.loads(d)["name"]
+        except Exception:
+            name = "Damaged • restore previous save"
+        out.append([k, name])
+    return out
+
+
+@app.route("/project/<uuid:key>", methods=["POST", "GET"])
+def project(key):
+    with db() as c:
+        if request.method == "GET":
+            row = c.execute(
+                "select doc,previous from docs where id=?", (str(key),)
+            ).fetchone()
+            if not row or not row[int("previous" in request.args)]:
+                raise ValueError("No earlier save is available yet.")
+            return json.loads(row[int("previous" in request.args)])
+        d = request.json
+        if (
+            d["schema"] != 1
+            or d["id"] != str(key)
+            or not d["seq"]
+            or not all(0 < p["d"] <= 86400 and p["ref"] in d["defs"] for p in d["seq"])
+        ):
+            abort(400)
+        c.execute(
+            "insert into docs values(?,?,null,?) on conflict(id) do update set previous=doc,doc=excluded.doc,modified=excluded.modified",
+            (str(key), json.dumps(d), time.time()),
+        )
+    return {}
+
+
+def decode(data):
+    return base64.b64decode(data.split(",", 1)[1], validate=True)
+
+
+def imagecheck(b):
+    if len(b) > 16000000:
+        raise ValueError("Image exceeds 16 MB")
+    if b.lstrip().startswith(b"<"):
+        if re.search(br"<\?(?!xml\s)|<!DOCTYPE|<!ENTITY", b, re.I):
+            raise ValueError("Unsupported SVG directive")
+        tree = fromstring(b)
+        if tree.tag != "{http://www.w3.org/2000/svg}svg":
+            raise ValueError("Expected SVG")
+        for n in tree.iter():
+            if (
+                n.tag.split("}")[-1]
+                not in "svg g rect ellipse path line polygon polyline circle text tspan title desc defs linearGradient radialGradient stop clipPath".split()
+            ):
+                raise ValueError("Unsafe or unsupported SVG element " + n.tag)
+            for k, v in n.attrib.items():
+                if (
+                    k.split("}")[-1].lower().startswith("on")
+                    or re.search(r"href|style|base|src", k, re.I)
+                    or re.search(r"url\s*\(|javascript|://|\\", v, re.I)
+                ):
+                    raise ValueError("Unsafe SVG attribute")
+        return "svg+xml"
+    im = Image.open(io.BytesIO(b), formats=("PNG", "JPEG"))
+    if im.width * im.height > 30000000:
+        raise ValueError("Image too large")
+    im.load()
+    return im.format.lower()
+
+
+@app.route("/assets", methods=["GET", "POST"])
+def assets():
+    with db() as c:
+        if request.method == "GET":
+            return [json.loads(r[0]) for r in c.execute("select doc from assets")]
+        a = request.json
+        b = decode(a["data"])
+        a["data"] = (
+            "data:image/" + imagecheck(b) + ";base64," + base64.b64encode(b).decode()
+        )
+        h = hashlib.sha256(b).hexdigest()
+        if a.get("version", h) != h:
+            raise ValueError("Checksum mismatch")
+        a.update(version=h, id=a["source"] + "-" + a["key"] + "-" + h)
+        c.execute("insert or ignore into assets values(?,?)", (a["id"], json.dumps(a)))
+        return json.loads(
+            c.execute("select doc from assets where id=?", (a["id"],)).fetchone()[0]
+        )
+
+
+@app.post("/import")
+def source():
+    b = request.get_data()
+    ext = request.args["ext"].lower()
+    if ext == "txt":
+        return dict(text=b.decode("utf-8-sig"))
+    if ext == "rtf":
+        from striprtf.striprtf import rtf_to_text
+
+        return dict(text=rtf_to_text(b.decode("latin1")))
+    if ext == "docx":
+        from docx import Document
+
+        if (
+            sum(i.file_size for i in zipfile.ZipFile(io.BytesIO(b)).infolist())
+            > 50000000
+        ):
+            abort(413)
+        return dict(text="\n".join(p.text for p in Document(io.BytesIO(b)).paragraphs))
+    if ext not in ["wav", "mp3", "m4a"]:
+        raise ValueError("Use WAV, MP3, M4A, TXT, RTF or DOCX")
+    with tempfile.TemporaryDirectory() as tmp:
+        f = Path(tmp) / "voice.wav"
+        src = Path(tmp) / ("source." + ext)
+        src.write_bytes(b)
+        r = subprocess.run(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-protocol_whitelist",
+                "file",
+                "-f",
+                {"m4a": "mov", "wav": "wav", "mp3": "mp3"}[ext],
+                "-i",
+                str(src),
+                "-vn",
+                "-ac",
+                "1",
+                "-ar",
+                "16000",
+                str(f),
+            ],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=150,
+        )
+        if r.returncode:
+            raise ValueError("Cannot decode audio. Check the recording.")
+        with wave.open(str(f)) as w:
+            duration = w.getnframes() / 16000
+        if duration <= 0:
+            raise ValueError("Recording has no audio")
+        return dict(
+            duration=duration,
+            wav="data:audio/wav;base64," + base64.b64encode(f.read_bytes()).decode(),
+        )
+
+
+@app.post("/asr")
+def asr():
+    from faster_whisper import WhisperModel
+
+    model = os.getenv("STUDIO_MODEL", "model")
+    if not Path(model).is_dir():
+        raise ValueError(
+            "Install a local Faster-Whisper model in model/ first. See README."
+        )
+    engine = WhisperModel(
+        model, device="cpu", compute_type="int8", local_files_only=True, cpu_threads=4
+    )
+    d = request.json
+    seg, info = engine.transcribe(
+        io.BytesIO(decode(d["wav"])),
+        word_timestamps=True,
+        language=d["lang"] or None,
+        initial_prompt=d["topic"],
+        hotwords=d["terms"],
+        beam_size=3,
+    )
+    words = [
+        dict(
+            id=str(uuid.uuid4()),
+            text=w.word.strip(),
+            a=w.start,
+            b=w.end,
+            confidence=w.probability,
+        )
+        for s in seg
+        for w in s.words
+    ]
+    if not words:
+        raise ValueError("No speech detected. Check audio or language and retry.")
+    return dict(words=words, language=info.language, model=Path(model).name)
+
+
+jobs = {}
+
+
+@app.route("/job/<uuid:key>", methods=["GET", "POST"])
+def job(key):
+    if request.method == "POST":
+        if key in jobs:
+            jobs[key]["cancel"] = True
+        return {}
+    return jobs.get(key, {})
+
+
+@app.post("/render/<uuid:key>")
+def render(key):
+    j = jobs[key] = dict(progress=0, cancel=False)
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "result"
+            d = request.json
+            fmt = d["fmt"]
+            frames = d["frames"]
+
+            def check(i):
+                if j["cancel"]:
+                    raise ValueError("Cancelled")
+                j["progress"] = round(100 * i)
+
+            if fmt == "PDF":
+                size = [v * 72 / 25.4 for v in d["mm"]]
+                pdf = Canvas(str(out), pagesize=size)
+                for i, f in enumerate(frames):
+                    check(i / len(frames))
+                    pdf.drawImage(
+                        ImageReader(io.BytesIO(decode(f["img"]))), 0, 0, *size
+                    )
+                    pdf.showPage()
+                pdf.save()
+            elif fmt == "PNG":
+                if len(frames) == 1:
+                    out.write_bytes(decode(frames[0]["img"]))
+                else:
+                    with zipfile.ZipFile(out, "w") as z:
+                        for i, f in enumerate(frames):
+                            check(i / len(frames))
+                            z.writestr(f"{i + 1:03}.png", decode(f["img"]))
+            elif fmt == "MP4":
+                args = [
+                    "ffmpeg",
+                    "-loglevel",
+                    "error",
+                    "-f",
+                    "image2pipe",
+                    "-vcodec",
+                    "png",
+                    "-framerate",
+                    "30",
+                    "-i",
+                    "pipe:0",
+                ]
+                if d.get("audio"):
+                    with wave.open(str(out) + ".wav", "wb") as w:
+                        w.setparams((1, 2, 16000, 0, "NONE", ""))
+                        w.writeframes(decode(d["audio"]))
+                    args += ["-i", str(out) + ".wav", "-c:a", "aac"]
+                args += [
+                    "-c:v",
+                    "libx264",
+                    "-threads",
+                    "4",
+                    "-preset",
+                    "veryfast",
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-f",
+                    "mp4",
+                    str(out),
+                ]
+                total = sum(f["n"] for f in frames)
+                if not 0 < total <= 1080000:
+                    raise ValueError("Invalid frame count")
+                p = subprocess.Popen(args, stdin=subprocess.PIPE)
+                try:
+                    i = 0
+                    for f in frames:
+                        b = decode(f["img"])
+                        for _ in range(f["n"]):
+                            check(i / total)
+                            p.stdin.write(b)
+                            i += 1
+                    p.stdin.close()
+                    if p.wait():
+                        raise ValueError("FFmpeg failed")
+                finally:
+                    if p.poll() is None:
+                        p.kill()
+                        p.wait()
+            else:
+                abort(400)
+            return send_file(
+                io.BytesIO(out.read_bytes()), mimetype="application/octet-stream"
+            )
+    finally:
+        jobs.pop(key, None)
+
+
+if __name__ == "__main__":
+    app.run(host="127.0.0.1", port=8765, threaded=True)
