@@ -23,7 +23,7 @@ function sliceMedia(p, a, b) {
     offset += x.d;
   }
   let words = p.words
-    .filter((w) => w.a >= a && w.a < b)
+    .filter((w) => w.a >= a && (w.a < b || (b === p.d && w.a === b)))
     .map((w) => ({ ...w, a: w.a - a, b: Math.min(w.b, b) - a }));
   return { parts, words, d: b - a };
 }
@@ -42,6 +42,7 @@ function snapTime(p, x, free = false) {
   let choices = p.words
     .flatMap((w) => [w.a, w.b])
     .filter((v) => v > 0.01 && v < p.d - 0.01);
+  if (!choices.length && w) return 0;
   return choices.length
     ? choices.sort((a, b) => Math.abs(a - x) - Math.abs(b - x))[0]
     : x;
@@ -50,6 +51,7 @@ function crop(os, a, b) {
   return os
     .filter((o) => o.a < b && (o.b ?? Infinity) > a)
     .map((o) => {
+      if (o.animated) o.phase = (o.phase || 0) + Math.max(0, a - o.a);
       o.a = Math.max(0, o.a - a);
       if (o.b != null) o.b = Math.min(b, o.b) - a;
       if (o.children) o.children = crop(o.children, a, b);
@@ -82,7 +84,7 @@ function splitObject() {
     n.id = uid();
     if (n.children) n.children = copies(n.children);
     n.a = t;
-    n.anim = "Reveal";
+    n.phase = (o.phase || 0) + t - o.a;
     o.b = t;
     objects().splice(objects().indexOf(o) + 1, 0, n);
     sel = [n.id];
@@ -158,10 +160,12 @@ function duration(d) {
     return toast("Drag a shared boundary or add a hold");
   edit(() => {
     let f = d / p.d;
-    p.words.forEach((w) => {
+    function retime(w) {
       w.a *= f;
       w.b *= f;
-    });
+      w.members?.forEach(retime);
+    }
+    p.words.forEach(retime);
     walk(objects(), (o) => {
       o.a *= f;
       if (o.b != null) o.b *= f;
@@ -195,6 +199,8 @@ function boundary(i, x, free) {
   });
 }
 function chooseScene(i, x = 0) {
+  sceneSet = [];
+  sceneAnchor = i;
   stop();
   idx = i;
   t = x;
@@ -209,6 +215,7 @@ function seek(x) {
   x = clamp(x, 0, total() - 0.00001);
   let i = P.seq.findIndex((p, i) => x < start(i) + p.d);
   if (i !== idx) {
+    sceneSet = [];
     idx = i;
     sel = [];
     phrase = [];
@@ -221,13 +228,18 @@ function seek(x) {
   clock();
 }
 function wordClick(i, j, e) {
-  if (playing) stop();
+  if (e.shiftKey && i !== idx && phrase.length)
+    return toast(
+      "Move or merge scene boundaries before grouping across scenes.",
+    );
+  if (previewing) stop();
   if (i !== idx) {
+    sceneSet = [];
     idx = i;
     anchor = null;
     sel = [];
   }
-  if (!e.shiftKey || anchor == null) anchor = j;
+  if (!e.shiftKey || anchor == null || anchor < 0) anchor = j;
   phrase = place().words.slice(Math.min(anchor, j), Math.max(anchor, j) + 1);
   t = place().words[j].a;
   nav();
@@ -245,6 +257,14 @@ function correct() {
   edit(() => {
     let w = {
       ...phrase[0],
+      members:
+        phrase.length > 1
+          ? phrase.map((v) => ({
+              ...v,
+              a: v.a - phrase[0].a,
+              b: v.b - phrase[0].a,
+            }))
+          : phrase[0].members,
       text,
       b: phrase.at(-1).b,
       br: phrase.at(-1).br,
@@ -359,14 +379,14 @@ function dragTime(e, fn) {
     clock();
   };
 }
-function interval(a, b) {
-  let o = obj(),
-    d = place().d;
+function interval(a, b, o = obj()) {
+  let d = place().d;
   if (!o || o.lock) return;
   edit(() => {
     o.a = clamp(a, 0, d - 0.01);
     o.b = b == null ? null : clamp(b, o.a + 0.01, d);
-    o.anim = "Reveal";
+    o.phase = 0;
+    constrainAnimation(o, d);
   });
 }
 function timeline() {
@@ -385,33 +405,42 @@ function timeline() {
     let width = p.d * tlZoom;
     html +=
       '<div class="clip ' +
-      (i === idx ? "chosen" : "") +
+      (sceneSelected(i) ? "chosen" : "") +
       '" style="left:' +
       x +
       "px;width:" +
       width +
       'px" ' +
       dragAttrs(i) +
-      ' onclick="chooseScene(' +
+      ' onclick="markScene(' +
       i +
-      ')"><img draggable=false src="' +
+      ',event)"><img draggable=false src="' +
       thumbs[p.ref] +
       '">' +
       round(p.d) +
       "s</div>";
     p.words.forEach((w, j) => {
       html +=
-        '<button title="' +
+        '<button draggable=true ondragstart="dragPhrase(event,' +
+        i +
+        "," +
+        j +
+        ')" oncontextmenu="phraseMenu(event,' +
+        i +
+        "," +
+        j +
+        ')" title="' +
         esc(w.text) +
         '" class="token ' +
         (i === idx &&
-        (phrase.includes(w) || os?.ids?.some((id) => w.ids.includes(id)))
+        (phrase.includes(w) ||
+          list().some((o) => o.ids?.some((id) => w.ids.includes(id))))
           ? "lit"
           : "") +
         '" style="left:' +
         (x + w.a * tlZoom) +
         "px;width:" +
-        Math.max(1, (w.b - w.a) * tlZoom) +
+        Math.max(1, (w.b - w.a) * tlZoom - 3) +
         'px" onclick="wordClick(' +
         i +
         "," +
@@ -431,24 +460,21 @@ function timeline() {
         i +
         '),f))"></i>';
   });
-  if (os)
-    html +=
-      '<div class="range" style="left:' +
-      (start(idx) + os.a) * tlZoom +
-      "px;width:" +
-      ((os.b ?? place().d) - os.a) * tlZoom +
-      'px"><i onpointerdown="dragTime(event,v=>interval(Math.min(v-start(idx),(obj().b??place().d)-.01),obj().b))"></i>' +
-      esc(nameOf(os)) +
-      '<i onpointerdown="dragTime(event,v=>interval(obj().a,v-start(idx)))"></i></div>';
+  html += ranges();
   $("strip").style.width = x + "px";
-  $("strip").style.height = (os ? 150 : 118) + "px";
+  $("strip").style.height = 118 + list().length * 32 + "px";
   $("strip").innerHTML =
     html + '<div id="needle"></div><canvas id="wave"></canvas>';
   $("trackLabels").innerHTML =
     "<div>Scenes</div><div>" +
     (buffer ? "Audio" : "Estimated") +
-    "</div><div>Words</div>" +
-    (os ? "<div>" + esc(nameOf(os)) + "</div>" : "");
+    "</div><div>Transcription</div>" +
+    list()
+      .map((o) => "<div>" + esc(nameOf(o)) + "</div>")
+      .join("");
+  $("rail").onscroll = () => {
+    $("trackLabels").scrollTop = $("rail").scrollTop;
+  };
   waveform();
   clock();
 }

@@ -45,7 +45,11 @@ async function restore(f) {
 }
 function represent(v) {
   let o = obj();
-  if (v === "Text") return edit(() => (o.type = "Text"));
+  if (v === "Text")
+    return edit(() => {
+      o.type = "Text";
+      o.label = false;
+    });
   if (o.asset)
     return edit(() => {
       o.type = "Image";
@@ -53,16 +57,25 @@ function represent(v) {
     });
   library(o, v === "Image + label");
 }
-async function library(o = null, label = false) {
+async function library(o = null, label = false, manage = false) {
+  managing = manage;
+  $("quick")?.remove();
   targetObj = o;
   withLabel = label;
   filter = "All";
   official = [];
   show(
-    "Choose illustration",
-    `<div class="row"><input type=search id="query" placeholder="Search names or aliases" value="${esc(o?.text)}" oninput="results()"><input id="category" placeholder="Category" oninput="results()"></div><div id="sources"></div><div id="matches"></div>
-${btn("Upload SVG, PNG or JPEG", "$('upload').click()", "primary wide", "upload")}<input type=file hidden id="upload" accept=".svg,.png,.jpg,.jpeg" onchange="upload(this.files[0])"><small id="offline"></small>`,
+    manage ? "Asset Library" : "Choose illustration",
+    `<div class="row"><input type=search id="query" placeholder="Search names or aliases" value="${esc(o?.text)}" oninput="results()"><input id="category" placeholder="Category" oninput="results()"></div><label>Search scope ${selectBox("searchScope", [...new Set(["Global search", "All collections", P?.collection, ...assets.map((a) => a.collection)].filter(Boolean))], manage ? "All collections" : P?.collection || "Global search", "results()")}</label><div id="sources"></div><div id="matches"></div>
+${btn("Upload SVG, PNG or JPEG", "$('upload').click()", "primary wide", "upload")}<input type=file hidden id="upload" accept=".svg,.png,.jpg,.jpeg" ${manage ? "multiple" : ""} onchange="managing?bulk(this.files):upload(this.files[0])" >${manage ? btn("Import folder", "$('folder').click()") + '<input type=file hidden multiple webkitdirectory id=folder onchange="bulk(this.files)"> <small>Or drop multiple images here</small>' : ""}<small id="offline"></small>`,
   );
+  if (manage) {
+    $("matches").ondragover = (e) => e.preventDefault();
+    $("matches").ondrop = (e) => {
+      e.preventDefault();
+      bulk(e.dataTransfer.files);
+    };
+  }
   results();
   if (localStorage.catalog)
     try {
@@ -100,27 +113,36 @@ function sourceFilter(v) {
   results();
 }
 let matches;
-function results() {
-  $("sources").innerHTML = seg(
-    ["All", "Personal", "Official"],
-    filter,
-    "sourceFilter",
+let managing = false;
+function normalized(q) {
+  return String(q || "")
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+}
+function score(a, q) {
+  let query = normalized(q),
+    terms = [a.title, ...String(a.aliases || "").split(/[,\n]/)]
+      .map(normalized)
+      .filter(Boolean);
+  if (!query) return 1;
+  return Math.max(
+    0,
+    ...terms.map((s) =>
+      s === query
+        ? 100
+        : s.includes(query)
+          ? 60
+          : query
+              .split(" ")
+              .filter((w) => w.length > 1 && s.split(" ").includes(w)).length *
+            10,
+    ),
   );
-  let q = $("query").value.toLowerCase().trim(),
-    cat = $("category").value.toLowerCase();
-  function score(a) {
-    let terms = [a.title, ...String(a.aliases || "").split(",")].map((x) =>
-      x.trim().toLowerCase(),
-    );
-    return terms.includes(q)
-      ? 3
-      : terms.some((x) => x.includes(q))
-        ? 2
-        : terms.some((x) => q.split(" ").some((s) => s && x.includes(s)))
-          ? 1
-          : 0;
-  }
-  matches = assets
+}
+function candidates(q, scope = P?.collection || "") {
+  return assets
     .concat(
       official.filter(
         (a) =>
@@ -134,36 +156,210 @@ function results() {
     )
     .filter(
       (a) =>
-        (filter === "All" || filter === a.source) &&
-        String(a.category).toLowerCase().includes(cat),
+        !a.collection || scope === "All collections" || a.collection === scope,
     )
-    .sort((a, b) => score(b) - score(a));
+    .filter((a) => score(a, q) > 0)
+    .sort((a, b) => score(b, q) - score(a, q));
+}
+function results() {
+  $("sources").innerHTML = seg(
+    ["All", "Personal", "Official"],
+    filter,
+    "sourceFilter",
+  );
+  matches = candidates(
+    $("query").value,
+    $("searchScope").value === "Global search" ? "" : $("searchScope").value,
+  ).filter(
+    (a) =>
+      (filter === "All" || filter === a.source) &&
+      normalized(a.category).includes(normalized($("category").value)),
+  );
   $("matches").innerHTML =
-    (!matches.length || (q && !score(matches[0]))
-      ? "<p>No exact match. Choose an alternative or upload your own.</p>"
+    (!matches.length
+      ? "<p>No match. Edit your search or upload an illustration.</p>"
       : "") +
-    '<div class="grid">' +
+    "<div class=grid>" +
     matches
       .map(
         (a, i) =>
-          '<button onclick="useAsset(matches[' +
+          '<button onclick="chooseResult(' +
           i +
-          '])" title="' +
-          esc([a.category, a.creator, a.license, a.version].join(" · ")) +
+          ')" title="' +
+          esc([a.category, a.aliases, a.license, a.version].join(" · ")) +
           '"><img src="' +
           esc(a.data || a.url + ".png") +
           '">' +
           esc(a.title) +
           "<small>" +
-          a.source +
+          esc(a.source) +
           " · " +
-          a.version.slice(0, 6) +
+          (a.collection ? esc(a.collection) : "Global") +
           "</small></button>",
       )
       .join("") +
     "</div>";
 }
-let pending;
+async function chooseResult(i) {
+  let a = matches[i];
+  if (!managing) return useAsset(a);
+  if (a.source === "Official") {
+    if (!a.data) {
+      await cacheImage(a);
+      results();
+    }
+    return toast("Official · read only · cached locally");
+  }
+  show(
+    "Edit illustration",
+    lists() +
+      metadataFields(a, "a_") +
+      ["creator", "license", "brand"]
+        .map(
+          (k) =>
+            "<label>" +
+            k +
+            '<input id="a_' +
+            k +
+            '" value="' +
+            esc(a[k]) +
+            '"></label>',
+        )
+        .join("") +
+      btn("Save changes", "updateMetadata(" + i + ")", "primary"),
+  );
+}
+async function updateMetadata(i) {
+  let item = await api("metadata", { id: matches[i].id, ...fields("a_") });
+  assets[assets.findIndex((a) => a.id === item.id)] = item;
+  library(null, false, true);
+}
+function quickPicker(o) {
+  $("quick")?.remove();
+  if (!o || !$("modes")) return;
+  let box = document.createElement("div"),
+    r = $("modes").getBoundingClientRect();
+  box.className = "popover";
+  box.id = "quick";
+  box.style.top = (r.top > 265 ? r.top - 230 : r.bottom + 6) + "px";
+  box.style.left = clamp(r.left, 4, innerWidth - 320) + "px";
+  box.innerHTML =
+    '<div class=row><input aria-label="Find illustration" id=quickQuery value="' +
+    esc(o.text) +
+    '">' +
+    ib("x", "Keep text", "$('quick').remove()") +
+    "</div><div id=alternatives></div>" +
+    btn("Upload illustration", "quickUpload()", "primary") +
+    btn("Browse", "library(obj())");
+  $("center").append(box);
+  let run = () => {
+    let items = candidates($("quickQuery").value).slice(0, 4);
+    $("alternatives").innerHTML =
+      items
+        .map(
+          (a, i) =>
+            '<button><img src="' +
+            esc(a.data || a.url + ".png") +
+            '">' +
+            esc(a.title) +
+            "</button>",
+        )
+        .join("") || "<small>No matching illustration</small>";
+    Array.from($("alternatives").children).forEach((el, i) => {
+      if (items[i])
+        el.onclick = () => {
+          if (obj() !== o) return;
+          targetObj = o;
+          withLabel = false;
+          managing = false;
+          box.remove();
+          useAsset(items[i]);
+        };
+    });
+  };
+  $("quickQuery").oninput = run;
+  run();
+}
+function quickUpload() {
+  library(obj());
+  $("upload").click();
+}
+const languages = {
+  en: "English",
+  uk: "Ukrainian",
+  de: "German",
+  fr: "French",
+  es: "Spanish",
+  it: "Italian",
+  pl: "Polish",
+  pt: "Portuguese",
+  ru: "Russian",
+};
+function metadataFields(a, p) {
+  let lang =
+    a.language || P?.config?.lang || (P && media?.raw?.language) || "en";
+  return (
+    ["title", "aliases", "category", "collection"]
+      .map(
+        (k, i) =>
+          "<label>" +
+          ["Title", "Keywords", "Category", "Private collection"][i] +
+          '<input id="' +
+          p +
+          k +
+          '" ' +
+          (k === "category"
+            ? 'list=categories placeholder="Choose or create category"'
+            : k === "collection"
+              ? 'list=collections placeholder="Global search"'
+              : "") +
+          ' value="' +
+          esc(a[k]) +
+          '"></label>',
+      )
+      .join("") +
+    '<label>Language<select id="' +
+    p +
+    'language">' +
+    [...new Set([...Object.keys(languages), lang])]
+      .map(
+        (l) =>
+          '<option value="' +
+          esc(l) +
+          '" ' +
+          (lang === l ? "selected" : "") +
+          ">" +
+          esc(languages[l] || l) +
+          "</option>",
+      )
+      .join("") +
+    "</select></label>"
+  );
+}
+function fields(p) {
+  return Object.fromEntries(
+    [...document.querySelectorAll('#modal [id^="' + p + '"]')].map((el) => [
+      el.id.slice(p.length),
+      el.value.trim(),
+    ]),
+  );
+}
+function lists() {
+  return ["category", "collection"]
+    .map(
+      (k) =>
+        '<datalist id="' +
+        (k === "category" ? "categories" : "collections") +
+        '">' +
+        [...new Set(assets.map((a) => a[k]).filter(Boolean))]
+          .map((x) => '<option value="' + esc(x) + '">')
+          .join("") +
+        "</datalist>",
+    )
+    .join("");
+}
+let pending,
+  batch = [];
 async function upload(f) {
   if (!f) return;
   pending = {
@@ -172,36 +368,131 @@ async function upload(f) {
     data: await dataURL(f),
     provenance: f.name,
   };
-  let defaults = {
-    title: targetObj?.text || f.name.split(".")[0],
-    aliases: "",
-    language: P.config.lang,
-    category: "",
-    creator: "",
-    license: "",
-    brand: "",
-  };
   show(
-    "Register illustration",
-    Object.keys(defaults)
-      .map(
-        (k) =>
-          "<label>" +
-          k +
-          '<input id="a_' +
-          k +
-          '" value="' +
-          esc(defaults[k]) +
-          '"></label>',
-      )
-      .join("") + btn("Add and use", "register()", "primary"),
+    "Save to personal library",
+    lists() +
+      metadataFields(
+        {
+          title: targetObj?.text || f.name.replace(/\.[^.]+$/, ""),
+          aliases: targetObj?.text,
+          category: scene().category || P.category,
+        },
+        "a_",
+      ) +
+      "<small>Saved locally for reuse. Leave collection empty for global search.</small>" +
+      btn("Add and use", "register()", "primary"),
   );
 }
 async function register() {
-  for (let n of document.querySelectorAll("#modal input"))
-    pending[n.id.slice(2)] = n.value;
-  if (!pending.title) return toast("Enter a title");
-  await useAsset(await api("assets", pending));
+  let data = fields("a_");
+  if (!data.title) return toast("Enter a title");
+  data.aliases = uniqueTerms([data.aliases, targetObj?.text].join(",")).join(
+    ", ",
+  );
+  let item = await api("assets", { ...pending, ...data });
+  if (item.duplicate && data.aliases) {
+    item = await api("metadata", {
+      id: item.id,
+      aliases: uniqueTerms([item.aliases, data.aliases].join(",")).join(", "),
+    });
+    assets = await api("assets");
+  }
+  await useAsset(item);
+}
+async function bulk(files) {
+  batch = [];
+  show("Import illustrations", "<div id=batchStatus>Checking images…</div>");
+  let failed = [];
+  for (let f of files) {
+    try {
+      let data = await dataURL(f);
+      await api("check-image", { data });
+      batch.push({
+        data,
+        source: "Personal",
+        key: uid(),
+        provenance: f.name,
+        title: f.name.replace(/\.[^.]+$/, ""),
+      });
+    } catch (e) {
+      failed.push(f.name + " · " + e.message);
+    }
+  }
+  if (!$("batchStatus") || !$("modal").open) return;
+  show(
+    "Import illustrations",
+    lists() +
+      "<small>" +
+      batch.length +
+      " ready · " +
+      failed.length +
+      " failed</small><p>" +
+      esc(failed.join(" / ")) +
+      "</p><details open><summary>Common fields</summary>" +
+      metadataFields({}, "common_") +
+      btn("Apply common fields", "commonFields()") +
+      "</details><div class=batch>" +
+      batch
+        .map(
+          (a, i) =>
+            '<details><summary><img src="' +
+            a.data +
+            '">' +
+            esc(a.provenance) +
+            "</summary>" +
+            metadataFields(a, "row" + i + "_") +
+            "</details>",
+        )
+        .join("") +
+      "</div>" +
+      btn("Import all", "saveBatch(this)", "primary"),
+  );
+  $("common_title").parentElement.hidden = true;
+}
+function commonFields() {
+  let common = fields("common_");
+  batch.forEach((a, i) => {
+    for (let k of ["category", "aliases", "language", "collection"]) {
+      let el = $("row" + i + "_" + k);
+      el.value =
+        k === "aliases"
+          ? uniqueTerms(el.value + "," + common[k]).join(", ")
+          : common[k];
+    }
+  });
+}
+async function saveBatch(button) {
+  button.disabled = true;
+  let added = 0,
+    skipped = 0,
+    failed = [];
+  for (let [i, a] of batch.entries())
+    try {
+      let item = await api("assets", { ...a, ...fields("row" + i + "_") });
+      if (item.duplicate) skipped++;
+      else added++;
+    } catch (e) {
+      failed.push(a.provenance + " · " + e.message);
+    }
+  assets = await api("assets");
+  batch = [];
+  library(null, false, true);
+  toast(
+    added +
+      " imported · " +
+      skipped +
+      " duplicates skipped · " +
+      failed.length +
+      " failed " +
+      failed.join(" / "),
+  );
+}
+async function cacheImage(a) {
+  let r = await fetch(a.url, { credentials: "omit" });
+  if (!r.ok) throw Error("Asset unavailable");
+  let item = await api("assets", { ...a, data: await dataURL(await r.blob()) });
+  if (!assets.some((x) => x.id === item.id)) assets.push(item);
+  return item;
 }
 async function useAsset(a) {
   if (!a.data) {

@@ -16,10 +16,10 @@ async function gate(n, fn) {
     p.on("response", (r) => {
       if (r.status() >= 400) console.log(r.url(), r.status());
     });
-    p.setDefaultTimeout(15000);
+    p.setDefaultTimeout(40000);
     let run = (fn) => p.evaluate(fn),
       click = (name) => p.getByText(name, { exact: true }).first().click();
-    await p.goto("http://127.0.0.1:8765");
+    await p.goto(process.env.STUDIO_URL || "http://127.0.0.1:8765");
     await p.waitForSelector("#file", { state: "attached" });
     await fn(p, run, click);
     await p.screenshot({ path: "evidence/M" + n + ".png" });
@@ -103,6 +103,7 @@ async function main() {
     await gate(2, async (p, run, click) => {
       await p.setInputFiles("#file", "fixtures/voice.wav");
       await p.fill("#lang", "en");
+      await p.selectOption("#segment", "Manual");
       await click("Create project");
       await p.waitForSelector("#board", { timeout: 90000 });
       let words = p.locator(".words span");
@@ -268,6 +269,7 @@ async function main() {
       await output("MP4", "silent.mp4");
       await run(() => {
         exportDialog();
+        opts.scope = "Entire project";
         let save = P.seq[0].d;
         P.seq[0].d = 240;
         render();

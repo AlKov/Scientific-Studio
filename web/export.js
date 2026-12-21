@@ -2,8 +2,8 @@ let opts, job, aborter, progressTimer;
 function exportDialog() {
   opts = {
     fmt: video() ? "MP4" : "PDF",
-    scope: "Entire project",
-    size: "720p",
+    scope: sceneSet.length > 1 ? "Selected scenes" : "Current scene",
+    size: "1080p",
     frame: "Composition",
   };
   show(
@@ -16,6 +16,9 @@ function exportDialog() {
       btn("Render", "render()", "primary", "download"),
   );
   options();
+  document
+    .querySelectorAll(".dest")
+    .forEach((el) => (el.checked = sceneSelected(+el.value)));
 }
 function option(k, v) {
   opts[k] = v;
@@ -95,7 +98,9 @@ async function render() {
       fmt === "MP4"
         ? Math.max(
             2,
-            Math.round(((size === "720p" ? 720 : 1080) * P.w) / P.h / 2) * 2,
+            Math.round(
+              ((size === "720p" ? 720 : 1080) * P.w) / Math.min(P.h, P.w) / 2,
+            ) * 2,
           )
         : print
           ? Math.round((mm[0] * 300) / 25.4)
@@ -121,6 +126,20 @@ async function render() {
         walk(scene(p).objects, (o) => {
           cuts.add(o.a);
           if (o.b != null) cuts.add(o.b);
+          if (o.animated) {
+            let end = Math.min(
+              o.a + o.duration - (o.phase || 0),
+              o.b ?? p.d,
+              p.d,
+            );
+            for (
+              let k = Math.ceil((elapsed + o.a) * 30);
+              k < (elapsed + end) * 30;
+              k++
+            )
+              cuts.add(k / 30 - elapsed);
+            if (end > o.a) cuts.add(end);
+          }
         });
         let times = [...cuts]
           .filter((x) => x >= 0 && x <= p.d)
@@ -128,9 +147,17 @@ async function render() {
         for (let i = 1; i < times.length; i++) {
           let first = Math.ceil((elapsed + times[i - 1]) * 30 - 1e-7),
             last = Math.ceil((elapsed + times[i]) * 30 - 1e-7);
+          if (i % 5 === 0) {
+            await new Promise((r) => setTimeout(r, 0));
+            if (key !== job) return;
+          }
           if (last > first)
             frames.push({
-              img: raster(p, times[i - 1], width),
+              img: raster(
+                p,
+                Math.max(times[i - 1], first / 30 - elapsed),
+                width,
+              ),
               n: last - first,
             });
         }
@@ -166,7 +193,12 @@ async function render() {
         (fmt === "PNG" && seq.length > 1 ? "zip" : fmt.toLowerCase()),
     );
     $("modal").close();
-    toast("Export ready · see browser downloads");
+    toast(
+      "Export ready · browser downloads · " +
+        name +
+        "." +
+        (fmt === "PNG" && seq.length > 1 ? "zip" : fmt.toLowerCase()),
+    );
   } catch (e) {
     if (job === key) {
       $("modal").close();

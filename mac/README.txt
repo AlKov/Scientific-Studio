@@ -1,5 +1,6 @@
-Scientific Studio 1.0.0 for Intel Macs with macOS 11 or newer
+Scientific Studio 1.1.0 for Intel Macs with macOS 11 or newer
 Internet needed during initial setup
+Before updating, back up your Projects folder and stop the old app with Control-C.
 
 1. Extract the entire ZIP. Keep Studio.zip beside Install Scientific Studio.command.
 2. Double-click Install Scientific Studio.command. Terminal shows setup progress.

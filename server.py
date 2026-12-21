@@ -166,11 +166,108 @@ def assets():
         h = hashlib.sha256(b).hexdigest()
         if a.get("version", h) != h:
             raise ValueError("Checksum mismatch")
+        if a.get("source")=="Personal" and not a.get('id'):
+            old=c.execute("select doc from assets where id like ? limit 1",('Personal-%-'+h,)).fetchone()
+            if old:return dict(json.loads(old[0]),duplicate=True)
         a.update(version=h, id=a["source"] + "-" + a["key"] + "-" + h)
         c.execute("insert or ignore into assets values(?,?)", (a["id"], json.dumps(a)))
         return json.loads(
             c.execute("select doc from assets where id=?", (a["id"],)).fetchone()[0]
         )
+
+
+@app.route("/preferences", methods=["GET","POST"])
+def preferences():
+    with db() as c:
+        c.execute("create table if not exists preferences(id integer primary key, doc text)")
+        if request.method=="POST":
+            if not isinstance(request.json,dict):abort(400)
+            c.execute("insert or replace into preferences values(1,?)",(json.dumps(request.json),))
+        row=c.execute("select doc from preferences where id=1").fetchone()
+    return dict(settings=json.loads(row[0]) if row else {},location=str(root/'studio.db'))
+
+@app.post("/folder")
+def folder():
+    import platform
+    subprocess.Popen(["open" if platform.system()=="Darwin" else "xdg-open",str(root)])
+    return {}
+
+@app.post("/check-image")
+def check_image():
+    return {"kind":imagecheck(decode(request.json["data"]))}
+
+@app.post("/metadata")
+def metadata():
+    d=request.json
+    with db() as c:
+        row=c.execute("select doc from assets where id=?",(d['id'],)).fetchone()
+        if not row:abort(404)
+        item=json.loads(row[0])
+        if item["source"]!="Personal":abort(403)
+        for k in ['title','category','aliases','language','collection','creator','license','brand']:
+            if k in d:item[k]=str(d[k]).strip()
+        if not item['title']:abort(400)
+        c.execute("update assets set doc=? where id=?",(json.dumps(item),item['id']))
+        return item
+
+@app.post("/vocabulary")
+def vocabulary():
+    import csv,posixpath
+    ext=request.args['ext'].lower()
+    b=request.get_data()
+    if len(b)>10000000:abort(413)
+    def terms(lines):
+        result=[]
+        for line in lines:
+            line=re.sub(r'^\s*(?:#+|[-*+] |\d+[.)] )\s*','',line).strip()
+            for term in re.split(r'[,;|\t\n]|(?<=[.!?])\s+',line):
+                term=term.strip(' *#')
+                if not term:continue
+                result.extend(term.split() if len(term.split())>10 else [term])
+        return [[s] for s in result]
+    if ext in ['txt','md','csv']:
+        text=b.decode('utf-8-sig')
+        if ext=='csv':
+            try:dialect=csv.Sniffer().sniff(text[:4000],delimiters=',;\t')
+            except csv.Error:dialect='excel'
+            return {'CSV':list(csv.reader(io.StringIO(text),dialect))}
+        return {'Entries':terms(text.splitlines())}
+    if ext not in ['xlsx','docx']:raise ValueError('Use CSV, TXT, MD, DOCX or XLSX')
+    with zipfile.ZipFile(io.BytesIO(b)) as z:
+        if sum(i.file_size for i in z.infolist())>50000000:abort(413)
+        xml=lambda path:fromstring(z.read(path))
+        if ext=='docx':
+            body=xml('word/document.xml').find('{*}body')
+            out={'Paragraphs':[],'Lists':[]}
+            for n in body:
+                if n.tag.endswith('}p'):
+                    k='Lists' if n.find('.//{*}numPr') is not None else 'Paragraphs'
+                    out[k]+=terms([''.join(t.text or '' for t in n.iterfind('.//{*}t'))])
+                elif n.tag.endswith('}tbl'):
+                    out['Table '+str(len(out)-1)]=[[''.join(t.text or '' for t in cell.iterfind('.//{*}t')) for cell in row.findall('{*}tc')] for row in n.findall('{*}tr')]
+            return {k:v for k,v in out.items() if v}
+        strings=[''.join(t.itertext()) for t in xml('xl/sharedStrings.xml')] if 'xl/sharedStrings.xml' in z.namelist() else []
+        rel={n.get('Id'):n.get('Target') for n in xml('xl/_rels/workbook.xml.rels') if n.get('Type','').endswith('/worksheet')}
+        out={}
+        for sheet in xml('xl/workbook.xml').find('{*}sheets'):
+            rid=next((v for k,v in sheet.attrib.items() if k.endswith('}id')),None)
+            if rid not in rel:continue
+            path=posixpath.normpath(posixpath.join('xl',rel[rid])).lstrip('/')
+            rows=[]
+            for row in xml(path).iterfind('.//{*}row'):
+                cells=[]
+                for cell in row.findall('{*}c'):
+                    col=0
+                    for ch in re.match('[A-Z]*',cell.get('r',''))[0]:col=col*26+ord(ch)-64
+                    if col>256 or len(rows)>50000:raise ValueError('Spreadsheet too large')
+                    v=cell.findtext('{*}v','')
+                    if cell.get('t')=='s':v=strings[int(v)]
+                    if cell.get('t')=='inlineStr':v=''.join(t.text or '' for t in cell.iterfind('.//{*}t'))
+                    cells.extend(['']*max(0,col-1-len(cells)))
+                    cells.append(v)
+                if cells:rows.append(cells)
+            if rows:out[sheet.get('name')]=rows
+        return out
 
 
 @app.post("/import")
@@ -245,25 +342,13 @@ def asr():
         model, device="cpu", compute_type="int8", local_files_only=True, cpu_threads=4
     )
     d = request.json
-    seg, info = engine.transcribe(
-        io.BytesIO(decode(d["wav"])),
-        word_timestamps=True,
-        language=d["lang"] or None,
-        initial_prompt=d["topic"],
-        hotwords=d["terms"],
-        beam_size=3,
-    )
-    words = [
-        dict(
-            id=str(uuid.uuid4()),
-            text=w.word.strip(),
-            a=w.start,
-            b=w.end,
-            confidence=w.probability,
-        )
-        for s in seg
-        for w in s.words
-    ]
+    # Some recordings yield no tokens with a long domain prompt. Retry without hints.
+    hints = dict(initial_prompt=d["topic"][:300], hotwords=d["terms"][:900])
+    for options in ([hints,{}] if any(hints.values()) else [{}]):
+        seg,info=engine.transcribe(io.BytesIO(decode(d["wav"])),word_timestamps=True,
+            language=d["lang"] or None,beam_size=3,temperature=0.0,**options)
+        words=[dict(id=str(uuid.uuid4()),text=w.word.strip(),a=w.start,b=w.end,confidence=w.probability) for s in seg for w in s.words]
+        if words:break
     if not words:
         raise ValueError("No speech detected. Check audio or language and retry.")
     return dict(words=words, language=info.language, model=Path(model).name)

@@ -8,7 +8,7 @@ const { chromium } = require("playwright"),
   try {
     let p = await b.newPage({ viewport: { width: 1440, height: 900 } });
     p.on("pageerror", (e) => console.error(e));
-    await p.goto("http://127.0.0.1:8765");
+    await p.goto(process.env.STUDIO_URL || "http://127.0.0.1:8765");
     await p.waitForSelector("#restore", { state: "attached" });
     await p.setInputFiles("#restore", "evidence/backup.studio");
     await p.waitForSelector("#board");
@@ -23,6 +23,7 @@ const { chromium } = require("playwright"),
       exportDialog();
       option("scope", "Selected scenes");
       let boxes = document.querySelectorAll(".dest");
+      boxes.forEach((x) => (x.checked = false));
       boxes[0].checked = boxes[2].checked = true;
       return selected().map((p) => p.d);
     });

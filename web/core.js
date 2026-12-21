@@ -139,24 +139,45 @@ function download(blob, name) {
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);
 }
 const presets = {
-  "16:9": [1280, 720],
-  "9:16": [720, 1280],
-  "1:1": [960, 960],
-  "4:5": [800, 1000],
+  "16:9": [1920, 1080],
+  "9:16": [1080, 1920],
+  "1:1": [1080, 1080],
+  "4:5": [1080, 1350],
   A5: [592, 840],
   A4: [840, 1188],
   A3: [1188, 1680],
-  Custom: [1280, 720],
+  Custom: [1920, 1080],
 };
 function canvasForm(k, w, h) {
   return (
     '<label>Canvas format<select id="preset" onchange="sizeFields()">' +
     Object.keys(presets)
       .map(
-        (n) => "<option " + (n === k ? "selected" : "") + ">" + n + "</option>",
+        (n) =>
+          '<option value="' +
+          n +
+          '" ' +
+          (k === n ? "selected" : "") +
+          ">" +
+          ({
+            "16:9": "YouTube landscape · Full HD",
+            "9:16": "Portrait / Shorts",
+            "1:1": "Square",
+            "4:5": "Portrait",
+          }[n] || "") +
+          " " +
+          n +
+          (n === "Custom"
+            ? ""
+            : " · " +
+              presets[n]
+                .map((x) => (n.startsWith("A") ? x / 4 : x))
+                .join(" × ") +
+              (n.startsWith("A") ? " mm" : " px")) +
+          "</option>",
       )
       .join("") +
-    '</select></label><div class="row"><span id="sizes"></span>' +
+    '</select></label><div class="row"><i id="ratio"></i><span id="sizes"></span>' +
     btn("Swap orientation", "swap()") +
     '</div><div id="custom"><input id="cw" type="number" value="' +
     w +
@@ -170,6 +191,13 @@ function sizeFields(reset = true) {
   if (reset) [$("cw").value, $("ch").value] = presets[k];
   $("custom").hidden = k !== "Custom";
   let a = [$("cw").value, $("ch").value];
+  $("ratio").style.cssText =
+    "border:2px solid teal;width:" +
+    Math.min(46, (38 * a[0]) / a[1]) +
+    "px;aspect-ratio:" +
+    a[0] +
+    "/" +
+    a[1];
   $("sizes").textContent = k.startsWith("A")
     ? a.map((x) => x / 4).join(" × ") + " mm"
     : a.join(" × ") + " px";
@@ -193,12 +221,13 @@ async function home() {
   observer?.disconnect();
   stage?.destroy();
   $("modal").close();
+  await readPrefs();
   let [recent, bundle] = await Promise.all([
     api("projects"),
     api("bundle-status"),
   ]);
   $("app").innerHTML =
-    `<div class="welcome"><header>${logo}<div class="grow"></div>${bundle.available ? '<a href="/download-source" download>Download source ZIP</a>' : ""}${btn("Open backup", "$('restore').click()", "", "folder-open")}<input type=file hidden id=restore onchange="restore(this.files[0])"></header>
+    `<div class="welcome"><header>${logo}${btn("Settings", "globalSettings()", "", "settings")}${btn("Asset Library", "library(null,false,true)", "", "images")}<div class="grow"></div>${bundle.available ? '<a href="/download-source" download>Download source ZIP</a>' : ""}${btn("Open backup", "$('restore').click()", "", "folder-open")}<input type=file hidden id=restore onchange="restore(this.files[0])"></header>
 <section class="intro"><div class="eyebrow">NEW PROJECT</div><h1>Start with your story</h1><p>Turn narration or written material into a video or illustrated pages.</p>
 <div class="upload" ondragover="event.preventDefault()" ondrop="event.preventDefault();importFile(event.dataTransfer.files[0])">
 ${btn("Upload source", "$('file').click()", "primary", "plus")}<input hidden type=file id=file accept=".txt,.rtf,.docx,.wav,.mp3,.m4a" onchange="importFile(this.files[0]);this.value=''"><p>Drop a file here or choose from your computer</p><small>MP3 · WAV · M4A &nbsp; / &nbsp; TXT · RTF · DOCX</small></div>
@@ -233,8 +262,8 @@ function setup(d, name) {
   show(
     "New project",
     `<label>Project name<input id="title" value="${esc(name)}"></label><div id="mode"></div><div id="format"></div><label>Language · ISO code<input id="lang" placeholder="Auto-detect, en, uk…"></label>
-${d.wav ? '<label>Topic<input id="topic"></label><label>Vocabulary · includes library aliases<input id="terms"></label><p>Speech recognition runs locally with Faster-Whisper.</p>' : '<label id="rate">Estimated words per minute<input id="wpm" type=number value=130 min=20 max=500></label>'}
-<button class="primary" id="create" onclick="createDoc()">Create project</button><p id="status"></p>`,
+${d.wav ? '<label>Topic<input id="topic"></label><label>Extra terms · global vocabulary included<input id="terms"></label><p>Speech recognition runs locally with Faster-Whisper.</p>' : '<label id="rate">Estimated words per minute<input id="wpm" type=number value=130 min=20 max=500></label>'}
+${d.wav ? "<label>Segmentation" + selectBox("segment", ["Narrative sections", "Sentence", "Manual"], "Narrative sections") + "</label>" : ""}${btn("Settings", "globalSettings()")}<button class="primary" id="create" onclick="createDoc()">Create project</button><p id="status"></p>`,
   );
   choose(mode);
 }
@@ -274,10 +303,17 @@ async function createDoc() {
     config = {
       lang,
       topic: $("topic")?.value || "",
-      terms: [$("terms")?.value, ...assets.map((a) => a.aliases)]
-        .filter(Boolean)
+      terms: uniqueTerms(
+        [
+          $("terms")?.value,
+          prefs.vocabulary,
+          ...assets
+            .filter((a) => !a.collection)
+            .flatMap((a) => [a.title, a.aliases]),
+        ].join(","),
+      )
         .join(", ")
-        .slice(0, 1000),
+        .slice(0, 900),
     },
     size = dims();
   $("create").disabled = true;
@@ -294,14 +330,18 @@ async function createDoc() {
       b: Math.min(w.b, p.d),
       ids: [w.id],
     }));
+    let seq = sections(
+      p,
+      d.wav && mode === "Video" ? $("segment").value : "Manual",
+    );
     await loadDoc({
       schema: 1,
       id: uid(),
       mode,
       ...size,
       name: $("title").value || "Untitled",
-      seq: [p],
-      defs: { [p.ref]: def() },
+      seq,
+      defs: Object.fromEntries(seq.map((q) => [q.ref, def()])),
       autosave: 10,
       wpm,
       config,
@@ -346,6 +386,15 @@ async function loadDoc(d) {
   media = d.media;
   delete d.media;
   P = d;
+  sceneSet = [];
+  for (let q of P.seq)
+    walk(scene(q).objects, (o) => {
+      o.animated ??= false;
+      o.style ??= pathObject(o) ? "Draw along path" : "Fade in";
+      o.duration ??= pathObject(o) ? 0.6 : 0.35;
+      o.a ??= 0;
+      o.b ??= null;
+    });
   clip = [];
   idx = t = 0;
   past = [];
@@ -369,7 +418,9 @@ function checkpoint() {
 function edit(fn) {
   stop();
   checkpoint();
+  let before = P.seq.map((p) => p.id).join();
   fn();
+  if (before !== P.seq.map((p) => p.id).join()) sceneSet = [];
   changed();
   refresh();
 }
@@ -378,12 +429,13 @@ function historyMove(from, to) {
   stop();
   to.push(snap());
   ({ P, idx, t, sel } = from.pop());
+  sceneSet = [];
   phrase = [];
   changed();
   refresh();
 }
 function changed() {
-  anchor = null;
+  anchor = phrase.length ? place().words.indexOf(phrase[0]) : null;
   dirty = true;
   revision++;
   clearTimeout(timer);
@@ -406,6 +458,10 @@ function save() {
         $("state").textContent = "Saved";
       }
     });
+  saving = saving.catch((e) => {
+    if ($("state")) $("state").textContent = "Save failed";
+    throw e;
+  });
   return saving;
 }
 function saveAs() {

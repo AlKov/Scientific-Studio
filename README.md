@@ -2,6 +2,8 @@
 
 Local scientific illustration and narrated video editor. The browser is the desktop UI. A Python process listens only on 127.0.0.1. No account, API key or public server is needed. Installation and model download need internet once.
 
+[Download Scientific Studio 1.1.0 for Intel Mac](https://raw.githubusercontent.com/AlKov/Scientific-Studio/main/mac/Scientific-Studio-Intel-Mac.zip) · [Upgrade steps and corrective sprint results](SPRINT.md)
+
 ## Install on macOS
 
 Use a recent Chromium browser and Python 3.12. From an unpacked copy in a writable folder, with Homebrew installed, run the following commands.
@@ -22,11 +24,11 @@ The model script downloads and checks the four files of Systran/faster-whisper-t
 ## First project
 
 1. Upload fixtures/voice.wav, choose English with code en and create a video. Alternatively paste text for illustrated pages or choose Video for estimated timing. The synthetic sample, artwork and transcript are test material.
-2. Click words to seek. Shift-click the last word of a phrase. Correct or replay the selection. Drag it onto the artboard. Double-click a word to correct it. Transcript changes leave the source recording and already placed labels intact.
+2. Click words to seek. Shift-click the last word of a phrase. Choose Group phrase to reuse the selection. Correct or replay it. Drag it onto the artboard. Double-click a word to correct it. Transcript changes leave the source recording and already placed labels intact.
 3. Use the tool rail to add text, a wrapping text box, an illustration, a shape or an arrow. Click Image and upload fixtures/cell.svg. Select a label and use Image + label to change its representation. Drag between objects to attach an arrow. Drag its violet handle to bend it. Shift-click objects to group or align. Select a layer to unlock it. Alt-drag pans a zoomed canvas.
 4. Drag timeline clips or navigator thumbnails to reorder. Drag the divider to transfer time. Option allows a free cut in estimated silence. Use the ruler to seek, then Split scene or Split object. A normal deletion merges narration into a neighbor. Remove with audio needs confirmation. Exit preview before manipulating art.
 5. Use Cmd or Ctrl with C, X, V, F (front), B (back), D (duplicate), G (group or ungroup), Z, Shift-Z, S or A. Paste keeps coordinates and resets visibility. The clipboard button pastes into multiple destinations. Space plays or pauses. Escape clears selection.
-6. Preview starts the selected scope. Play starts at the playhead. The scene end is exclusive. Loop repeats the chosen playback interval. Captions, mute and visual hiding are temporary. Export writes through browser downloads. Enable “Ask where to save each file” in browser settings to choose the folder. Multiple PNGs download as a ZIP. PDF is raster, with ISO page dimensions or 96 dpi digital sizing. Print artwork is rasterized at approximately 300 dpi. Video is 30 fps H.264 with AAC when narrated. Vertical projects keep their aspect ratio at the selected output height.
+6. Preview starts the selected scope. Play starts at the playhead. The scene end is exclusive. Loop repeats the chosen playback interval. Captions, mute and visual hiding are temporary. Export writes through browser downloads. Enable “Ask where to save each file” in browser settings to choose the folder. Multiple PNGs download as a ZIP. PDF is raster, with ISO page dimensions or 96 dpi digital sizing. Print artwork is rasterized at approximately 300 dpi. Video is 30 fps H.264 with AAC when narrated. The export resolution sets the shorter edge. New videos default to 1920 × 1080.
 
 ## Local storage
 

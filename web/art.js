@@ -33,20 +33,25 @@ function base(type, x, y) {
     rotation: 0,
     opacity: 1,
     fill: "#a8e5da",
-    stroke: "#146960",
-    weight: 3,
-    dash: "Solid",
+    stroke: prefs.stroke,
+    weight: prefs.weight,
+    dash: prefs.dash,
+    end: prefs.end,
+    animated: video() && prefs.animated,
+    style: type === "Connector" ? "Draw along path" : "Fade in",
+    duration: type === "Connector" ? 0.6 : 0.35,
     font: "Arial",
     size: 40,
     color: "#173c40",
     align: "left",
     position: "Below",
-    a: 0,
+    a: video() ? clamp(t, 0, place().d - 0.001) : 0,
     b: null,
     anim: "None",
   };
 }
 function add(o) {
+  if (video()) constrainAnimation(o, place().d);
   edit(() => {
     objects().push(o);
     sel = [o.id];
@@ -60,7 +65,7 @@ function label(text, x, y, w, words = []) {
       text,
       w,
       ids: words.flatMap((v) => v.ids),
-      a: words[0]?.a || 0,
+      a: video() ? (words[0]?.a ?? clamp(t, 0, place().d - 0.001)) : 0,
       anim: words.length ? "Reveal" : "None",
     });
 }
@@ -74,36 +79,60 @@ function trans(o) {
   return { x, y, scaleX, scaleY, rotation, skewX, skewY };
 }
 function makeNode(o, time) {
+  let fraction = progressOf(o, time);
   let g = new K.Group({
     ...trans(o),
-    opacity: o.opacity,
-    visible: visible(o, time),
+    opacity: o.opacity * (pathObject(o) ? 1 : fraction),
+    visible: visible(o, time) && fraction > 0,
   });
-  let style = {
-    stroke: o.stroke,
-    strokeWidth: o.weight,
-    dash: { Dashed: [14, 9], Dotted: [2, 7] }[o.dash] || [],
-    lineCap: "round",
-  };
+  g.fraction = fraction;
+  let style = drawStroke(o);
   if (o.children) compose(g, o.children, time);
+  else if (o.points)
+    g.add(
+      new K.Line({
+        ...style,
+        points: trace(o.points, fraction),
+        hitStrokeWidth: 18,
+      }),
+    );
   else if (o.type === "Shape") {
     let a = { ...style, fill: o.fill || undefined, width: o.w, height: o.h };
     g.add(
-      o.shape === "Ellipse"
-        ? new K.Ellipse({
+      o.shape === "Hexagon"
+        ? new K.Line({
             ...a,
-            x: o.w / 2,
-            y: o.h / 2,
-            radiusX: o.w / 2,
-            radiusY: o.h / 2,
+            closed: true,
+            points: [
+              0,
+              o.h / 2,
+              o.w / 4,
+              0,
+              (3 * o.w) / 4,
+              0,
+              o.w,
+              o.h / 2,
+              (3 * o.w) / 4,
+              o.h,
+              o.w / 4,
+              o.h,
+            ],
           })
-        : o.shape === "Triangle"
-          ? new K.Line({
+        : o.shape === "Ellipse"
+          ? new K.Ellipse({
               ...a,
-              closed: true,
-              points: [o.w / 2, 0, o.w, o.h, 0, o.h],
+              x: o.w / 2,
+              y: o.h / 2,
+              radiusX: o.w / 2,
+              radiusY: o.h / 2,
             })
-          : new K.Rect(a),
+          : o.shape === "Triangle"
+            ? new K.Line({
+                ...a,
+                closed: true,
+                points: [o.w / 2, 0, o.w, o.h, 0, o.h],
+              })
+            : new K.Rect(a),
     );
   } else if (o.type === "Connector") {
     g.add(
@@ -111,13 +140,14 @@ function makeNode(o, time) {
         ...style,
         fill: o.stroke,
         points: [0, 0, 1, 1],
-        bezier: true,
-        pointerLength: 14,
-        pointerWidth: 12,
+        bezier: false,
+        pointerLength: Math.max(14, o.weight * 2),
+        pointerWidth: Math.max(12, o.weight * 1.8),
         pointerAtEnding: o.cap === "Arrow",
         hitStrokeWidth: 18,
       }),
-      new K.Line({ ...style, visible: o.cap === "Inhibit" }),
+      new K.Line(style),
+      new K.Line(style),
     );
   } else {
     if (o.type === "Image")
@@ -185,11 +215,8 @@ function links(parent, os, map) {
     if (s) b = edge(s, m, map[o.to].children[0] instanceof K.Ellipse);
     let u = g.getTransform().copy().invert(),
       [p, q, c] = [a, b, m].map((x) => u.point(x)),
-      ang = Math.atan2(q.y - c.y, q.x - c.x),
-      dx = 13 * Math.sin(ang),
-      dy = 13 * Math.cos(ang);
-    g.children[0].points([p.x, p.y, c.x, c.y, c.x, c.y, q.x, q.y]);
-    g.children[1].points([q.x - dx, q.y + dy, q.x + dx, q.y - dy]);
+      pathArgs = [g, o, p, c, q];
+    route(...pathArgs);
     g.handles = [a, m, b];
   }
 }
@@ -215,6 +242,19 @@ function mount() {
   layer = new K.Layer();
   stage.add(layer);
   stage.on("mousedown", down);
+  // Pen pointers may not generate mouse moves while drawing.
+  stage.on("pointerdown", (e) => {
+    if (e.evt.pointerType === "pen" && tool === "Pencil") {
+      e.evt.preventDefault();
+      down(e);
+    }
+  });
+  stage.on("pointermove", (e) => {
+    if (e.evt.pointerType === "pen" && drawing && tool === "Pencil") move();
+  });
+  stage.on("pointerup", (e) => {
+    if (e.evt.pointerType === "pen" && drawing && tool === "Pencil") up();
+  });
   stage.on("mousemove", move);
   stage.on("mouseup", up);
   $("board").ondragover = (e) => e.preventDefault();
@@ -231,6 +271,7 @@ function mount() {
       return;
     }
     if (phrase.length) {
+      stop();
       let r = $("board").getBoundingClientRect();
       label(
         phrase.map((w) => w.text).join(" "),
@@ -239,8 +280,10 @@ function mount() {
         null,
         phrase,
       );
+      quickPicker(obj());
     }
   };
+  $("viewport").onscroll = positionModes;
   fit();
 }
 function fit() {
@@ -258,7 +301,7 @@ let lastPaint;
 function paint(time = null) {
   let key = time == null ? null : [idx, revision, scale, hideArt];
   if (key) {
-    walk(objects(), (o) => key.push(visible(o, time)));
+    walk(objects(), (o) => key.push(visible(o, time), progressOf(o, time)));
     key = key.join("/");
     if (key === lastPaint) return;
   }
@@ -267,6 +310,8 @@ function paint(time = null) {
   $("board").style.background = scene().bg;
   nodes = compose(layer, objects(), time);
   if (time !== null) {
+    $("modes")?.remove();
+    $("quick")?.remove();
     layer.visible(!hideArt);
     layer.draw();
     return;
@@ -276,6 +321,8 @@ function paint(time = null) {
     let n = nodes[o.id];
     n.draggable(!o.lock && tool === "Select" && o.type !== "Connector");
     n.on("dragstart", () => {
+      $("quick")?.remove();
+      $("modes")?.remove();
       checkpoint();
     })
       .on("dragmove", () => links(layer, objects(), nodes))
@@ -286,6 +333,7 @@ function paint(time = null) {
   }
   decorate();
   layer.draw();
+  positionModes();
 }
 function decorate() {
   tr?.destroy();
@@ -307,6 +355,8 @@ function decorate() {
       layer.add(n);
       let initial;
       n.on("dragstart", () => {
+        $("quick")?.remove();
+        $("modes")?.remove();
         checkpoint();
         initial = [o.dx, o.dy];
       })
@@ -357,17 +407,7 @@ function commitTransform() {
   refresh();
 }
 function editText(o) {
-  show(
-    "Edit text",
-    '<textarea rows="5" id="newText">' +
-      esc(o.text) +
-      "</textarea>" +
-      btn(
-        "Apply",
-        "setProp('text',$('newText').value);$('modal').close()",
-        "primary",
-      ),
-  );
+  typeOnBoard(o.x, o.y, o.w, o);
 }
 function pointer() {
   return layer.getRelativePointerPosition();
@@ -387,14 +427,23 @@ function target(p) {
 }
 function down(e) {
   if (
+    drawing ||
     e.evt.altKey ||
     e.evt.button !== 0 ||
     playing ||
-    previewing ||
     e.target.name() === "knob" ||
     e.target.findAncestor("Transformer")
   )
     return;
+  if (previewing) {
+    stop();
+    if (tool === "Select") {
+      sel = [];
+      panels();
+      timeline();
+      return;
+    }
+  }
   let p = pointer(),
     o = objects().find(
       (o) => nodes[o.id] === e.target || nodes[o.id].isAncestorOf(e.target),
@@ -413,7 +462,16 @@ function down(e) {
     return;
   }
   if (tool === "Text") {
-    label(prompt("Label text"), p.x, p.y);
+    e.evt.preventDefault();
+    typeOnBoard(p.x, p.y);
+    return;
+  }
+  if (tool === "Pencil") {
+    drawing = {
+      p,
+      n: new K.Line({ ...drawStroke(prefs), points: [p.x, p.y] }),
+    };
+    layer.add(drawing.n);
     return;
   }
   drawing = {
@@ -429,6 +487,10 @@ function move() {
   if (!drawing) return;
   let { p, n } = drawing,
     q = pointer();
+  if (tool === "Pencil") {
+    n.points([...n.points(), q.x, q.y]);
+    return;
+  }
   if (tool === "Connector") n.points([p.x, p.y, q.x, q.y]);
   else n.size({ width: q.x - p.x, height: q.y - p.y });
 }
@@ -437,12 +499,24 @@ function up() {
   let { p, n } = drawing,
     q = pointer();
   drawing = null;
+  let points = tool === "Pencil" ? n.points() : null;
   n.destroy();
+  if (points) {
+    points.push(q.x, q.y);
+    add({
+      ...base("Shape", p.x, p.y),
+      shape: "Freehand path",
+      points: points.map((v, i) => v - (i % 2 ? p.y : p.x)),
+      style: "Draw along path",
+      duration: 0.6,
+    });
+    return;
+  }
   let x = Math.min(p.x, q.x),
     y = Math.min(p.y, q.y),
     w = Math.abs(q.x - p.x),
     h = Math.abs(q.y - p.y);
-  if (tool === "Text box") label(prompt("Text"), x, y, w || 320);
+  if (tool === "Text box") typeOnBoard(x, y, w || 320);
   if (tool === "Shape")
     add({ ...base("Shape", x, y), shape, w: w || 200, h: h || 140 });
   if (tool === "Connector")
@@ -454,11 +528,19 @@ function up() {
       q,
       dx: 0,
       dy: 0,
-      cap: "Arrow",
+      cap: prefs.cap,
     });
 }
 function setProp(k, v) {
-  edit(() => editable().forEach((o) => (o[k] = v)));
+  edit(() =>
+    editable().forEach((o) => {
+      o[k] = v;
+      if (k === "animated" || k === "duration") {
+        o.phase = 0;
+        constrainAnimation(o, place().d);
+      }
+    }),
+  );
 }
 function remove() {
   let endpoints = new Map(
@@ -499,6 +581,7 @@ function copies(os, reset = false) {
       o.a = 0;
       o.b = null;
       o.anim = "None";
+      o.phase = 0;
       o.ids = [];
     }
   });
