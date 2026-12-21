@@ -1,0 +1,46 @@
+Initial selection (-1 none, 0 first, 2 third), destination index, local start, end (null follows scene), scene offset, scene duration, object count, selection count, text, CSS x/y and notification
+-1 [ 1, 3, null, 10, 10, 1, 1, 'Portal', 239.99999999999997, 195.875, '' ]
+0 [ 1, 3, null, 10, 10, 1, 1, 'Portal', 239.99999999999997, 195.875, '' ]
+2 [
+  1,
+  3,
+  null,
+  10,
+  10,
+  1,
+  1,
+  'Portal',
+  240.00000000000003,
+  196.00000000000003,
+  ''
+]
+A1 MP4 PASS
+A1 edit map, cross-scene group, cancel and page PASS
+A2 PASS
+A3 PASS
+A4 PASS
+A5 PASS
+A6 PASS
+G1 PASS
+G2 PASS
+G3 PASS
+G4 PASS
+G5 PASS
+G6 PASS
+PASS fade, path draw, Full HD, audio and PDF
+M1 PASS
+M2 PASS
+M3 PASS
+M4 PASS
+M5 PASS
+M6 PASS
+PASS local guards, WAV MP3 M4A, invalid audio/DOC, TXT DOCX RTF, PNG JPEG, 4 unsafe SVGs
+PASS H264 AAC 10.133333 10.114000 and silent video
+PASS playhead PNG vs MP4 mean absolute channel error 0.188
+PASS 2 pages per PDF, A4, mint then white
+PASS omit middle 3s scene, concatenated durations [ 5.473687499999999, 4.640000000000001 ] audio matches reference
+PASS loop, scrub and pointer boundary
+stream,h264,1920,1080,30.000000
+stream,aac,30.000000
+PASS Intel bundle CRCs, installer executable flag, runtime and source comparison 2544
+12de7bd8c03f255e43320ecd7bd006643c4e8563d061861a53438e59608fb94b  mac/Scientific-Studio-Intel-Mac.zip

@@ -108,6 +108,7 @@ const dir = "evidence/sprint/",
         j = q.words.findIndex((w) => w.a >= 3);
       window.checkpointBefore = snap();
       q.words[j].a = 3;
+      q.words[j].ids = ["fixture-three"];
       window.atThree = j;
       phrase = [q.words[j]];
       t = 7;
@@ -148,7 +149,7 @@ const dir = "evidence/sprint/",
     await click("Export");
     assert.equal(await run(() => opts.scope), "Selected scenes");
     await p.keyboard.press("Escape");
-    await click("Merge");
+    await p.click("[aria-label='Merge scenes']");
     assert.ok(
       await p.evaluate(
         ([d, n, b]) =>
@@ -173,8 +174,7 @@ const dir = "evidence/sprint/",
     let bb = await p.locator("#board").boundingBox();
     async function draw(tool, x, y, dx, dy, shape) {
       await p.click('#tools [title="' + tool + '"]');
-      if (shape)
-        await p.locator("#context").getByText(shape, { exact: true }).click();
+      if (shape) await p.click("#flyout [title=" + shape + "]");
       await p.mouse.move(bb.x + x, bb.y + y);
       await p.mouse.down();
       await p.mouse.move(bb.x + x + dx, bb.y + y + dy, { steps: 8 });
@@ -197,10 +197,10 @@ const dir = "evidence/sprint/",
     await p.locator('[aria-label="Stroke weight"]').press("ArrowUp");
     await p.keyboard.press("Tab");
     await p.click("button[title=Dashed]");
-    await click("Curved");
+    await p.check("#curve");
     assert.ok(await run(() => obj().weight === 11 && obj().dy !== 0));
-    await click("Straight");
-    await click("Curved");
+    await p.uncheck("#curve");
+    await p.check("#curve");
     await p.check("#animated");
     await draw("Pencil", 100, 130, 220, 35);
     await p.check("#animated");

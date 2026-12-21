@@ -45,6 +45,12 @@ function markScene(i, e) {
     sceneAnchor = i;
   }
   if (!sceneSet.length) sceneSet = [idx];
+  if (sceneSet.length === 1 && idx !== sceneSet[0])
+    return chooseScene(sceneSet[0]);
+  sel = [];
+  phrase = [];
+  paint();
+  panels();
   nav();
   timeline();
 }
@@ -117,13 +123,102 @@ function navigation() {
     ">" +
     icon("chevron-right") +
     "</button>";
-  $("merge").innerHTML =
-    sceneSet.length > 1
-      ? sceneSet.length + " selected " + btn("Merge", "mergeScenes()", "active")
-      : "";
+  $("merge").textContent =
+    sceneSet.length > 1 ? sceneSet.length + " selected" : "";
+  let title = $("sceneTitle");
+  title.textContent = sceneName(idx);
+  $("board").classList.toggle(
+    "selectedScene",
+    sceneSelected(idx) && !sel.length,
+  );
+  sceneCommands();
+}
+function sceneName(i) {
+  return scene(P.seq[i]).name || "Scene " + String(i + 1).padStart(2, "0");
+}
+function renameScene() {
+  let el = $("sceneTitle");
+  el.contentEditable = "plaintext-only";
+  el.focus();
+  getSelection().selectAllChildren(el);
+  let cancel = false;
+  el.onkeydown = (e) => {
+    if (["Enter", "Escape"].includes(e.key)) {
+      e.preventDefault();
+      e.stopPropagation();
+      cancel = e.key === "Escape";
+      el.blur();
+    }
+  };
+  el.onblur = () => {
+    let name = el.textContent.trim();
+    el.contentEditable = "false";
+    el.onblur = null;
+    if (!cancel && name !== sceneName(idx)) edit(() => (scene().name = name));
+    else navigation();
+  };
+}
+function selectedScenes() {
+  return sceneSet.length ? [...sceneSet].sort((a, b) => a - b) : [idx];
+}
+function sceneCommands() {
+  let el = $("commands");
+  if (!el) return;
+  let ids = selectedScenes(),
+    adjacent = ids.at(-1) - ids[0] + 1 === ids.length;
+  el.innerHTML =
+    (video()
+      ? ids.length > 1
+        ? ib("merge", "Merge scenes", "mergeScenes()")
+        : ib("scissors", "Split scene", "splitScene()")
+      : "") + ib("trash-2", "Delete scene", "deleteScene()");
+  let first = el.firstElementChild;
+  if (!video()) return;
+  if (ids.length > 1) {
+    first.disabled = !adjacent || playing;
+    if (!adjacent) first.title = "Select adjacent scenes to merge";
+  } else {
+    first.id = "splitAction";
+    first.disabled = playing || idx !== ids[0] || t <= 0 || t >= place().d;
+  }
+  el.lastElementChild.disabled = playing;
+}
+let allBackground = false;
+function background(value) {
+  edit(() => {
+    for (let p of allBackground ? P.seq : [place()]) scene(p).bg = value;
+  });
+}
+function sceneProperties() {
+  let p = place(),
+    h = endHold(p);
+  return (
+    (video()
+      ? `<div class="durationRow">Duration <strong>${round(p.d - h)} s</strong> + <input aria-label="Final hold" type=number step=.01 min=0 value="${h.toFixed(3)}" onchange="setHold(+this.value)"> s</div>${h ? "<small>Total " + round(p.d) + " s</small>" : ""}`
+      : "") +
+    `<div class="bgRow">Background <input aria-label="Background" type=color value="${scene().bg}" onchange="background(this.value)"><label>Apply to all<input id=applyAll type=checkbox role=switch ${allBackground ? "checked" : ""} onchange="allBackground=this.checked;if(allBackground)background(scene().bg)"></label></div>`
+  );
 }
 function groupPhrase() {
   if (!phrase.length) return;
+  if (phrase[0].expression || phrase.some((w) => !place().words.includes(w))) {
+    let key = phrase[0].expression;
+    return edit(() => {
+      if (key) {
+        for (let w of P.seq.flatMap((q) => q.words))
+          if (w.expression === key) {
+            delete w.expression;
+            delete w.ordinal;
+          }
+      } else {
+        let id = uid();
+        phrase.forEach((w, i) => {
+          w.expression = id;
+          w.ordinal = i;
+        });
+      }
+    });
+  }
   let i = place().words.indexOf(phrase[0]);
   if (i < 0) return;
   if (phrase.length === 1 && !phrase[0].members)
@@ -163,7 +258,7 @@ function phraseMenu(e, i, j) {
   n.style.top = Math.min(innerHeight - 70, e.clientY) + "px";
   n.innerHTML =
     btn(
-      phrase.length === 1 && phrase[0]?.members
+      phrase[0]?.expression || (phrase.length === 1 && phrase[0]?.members)
         ? "Ungroup phrase"
         : "Group phrase",
       "groupPhrase()",

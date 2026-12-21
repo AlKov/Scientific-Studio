@@ -18,25 +18,50 @@ function editor() {
 ${ib("undo-2", "Undo", "historyMove(past,future)")}${ib("redo-2", "Redo", "historyMove(future,past)")}<div class="grow"></div>
 ${btn("Save", "save()", "", "save")}${btn("Save As", "saveAs()")}${ib("folder-open", "Project location", "storageInfo()")}${btn("Asset Library", "library(null,false,true)")}${btn("Settings", "settings()", "", "settings-2")}${btn("Preview", "preview()", "", "play")}${btn("Export", "exportDialog()", "primary", "download")}</header>
 <div class="body"><aside id="left"><header><b>${video() ? "Narrative" : "Pages"}</b>${ib("plus", "Add scene", "addScene()")}</header><div id="merge"></div><section id="nav"></section><div id="phrase"></div></aside>
-<section id="center"><div id="context"></div><div class="middle"><div id="tools"></div><div id="viewport"><div id="board"></div><div id="caption"></div></div></div>
+<section id="center"><div id="context"></div><div class="middle"><div id="tools"></div><div id="viewport"><div id="board"><span id="sceneTitle" ondblclick="renameScene()"></span></div><div id="caption"></div></div></div>
 <footer>${ib("panel-left", "Toggle narrative", "toggle('left')")}<small id="formatLabel"></small><div class="grow"></div>${ib("minus", "Zoom out", "zoomBy(.8)")}<span id="zoom"></span>${ib("plus", "Zoom in", "zoomBy(1.25)")}${btn("Fit", "zoom=1;fit()")}<div class="grow"></div>${ib("panel-right", "Toggle inspector", "toggle('right')")}</footer></section>
 <aside id="right"><details open id="prop"><summary>Properties</summary><section id="inspector"></section></details><details open id="stack"><summary>Layers</summary><section id="layers"></section></details></aside></div>
 ${
   video()
     ? `<div id="time"><div class="grip" onpointerdown="resizeTime(event)"></div><header><button id="play" class="primary" onclick="play()">Play</button><button id="exit" hidden onclick="stop()">Exit preview</button><span id="clock"></span><div id="scope"></div>
 ${ib("repeat", "Loop", 'loop=!loop;this.classList.toggle("active")')}${ib("volume-x", "Mute", "mute(this)")}${ib("eye-off", "Hide visuals", 'hideArt=!hideArt;this.classList.toggle("active");if(previewing)paint(t)')}${ib("captions", "Toggle captions", 'captions=!captions;this.classList.toggle("active");clock()', captions)}
-${btn("Split scene", "splitScene()", "", "scissors")}<div class="grow"></div>${ib("minus", "Timeline zoom out", "timeZoom(.7)")}Timeline${ib("plus", "Timeline zoom in", "timeZoom(1.4)")}${ib("panel-bottom", "Collapse tracks", "$('tracks').hidden=!$('tracks').hidden")}</header>
+<div id=commands class=row></div><div class="grow"></div>${ib("minus", "Timeline zoom out", "timeZoom(.7)")}Timeline${ib("plus", "Timeline zoom in", "timeZoom(1.4)")}${ib("panel-bottom", "Collapse tracks", "$('tracks').hidden=!$('tracks').hidden")}</header>
 <div id="tracks"><div id="trackLabels"></div><div id="rail"><div id="strip" onpointerdown="scrub(event)"></div></div></div></div>`
-    : ""
+    : "<footer><div id=commands class=row></div></footer>"
 }`;
-  if (video()) setScope("Entire project");
+  allBackground = false;
+  if (video()) {
+    setScope("Entire project");
+    for (let [title, on] of [
+      ["Mute", muted],
+      ["Loop", loop],
+      ["Hide visuals", hideArt],
+      ["Toggle captions", captions],
+    ]) {
+      let b = document.querySelector('#time [title="' + title + '"]');
+      b.setAttribute("role", "switch");
+      b.setAttribute("aria-checked", on);
+      b.classList.toggle("active", on);
+      b.addEventListener("click", () =>
+        b.setAttribute("aria-checked", b.classList.contains("active")),
+      );
+    }
+  }
   observer?.disconnect();
+  let edgeTitle = $("sceneTitle");
   mount();
+  $("board").append(edgeTitle);
   observer = new ResizeObserver(fit);
   observer.observe($("viewport"));
   $("viewport").onpointerdown = (e) => {
-    if (e.target === $("viewport") && !e.altKey && e.button === 0) {
+    if (
+      (e.target === $("viewport") || e.target === $("board")) &&
+      !e.altKey &&
+      e.button === 0
+    ) {
       stop();
+      sceneSet = [idx];
+      sceneAnchor = idx;
       sel = [];
       phrase = [];
       refresh();
@@ -145,6 +170,7 @@ function applySettings() {
   fit();
 }
 function refresh() {
+  $("board").classList.remove("destination");
   $("state").title =
     (P.autosave ? "Autosave after " + P.autosave + " s" : "Autosave off") +
     " · " +
@@ -181,8 +207,8 @@ function nav() {
       (
         p,
         i,
-      ) => `<article id="nav${i}" class="${sceneSelected(i) ? "chosen" : ""}"><div class="head" ${dragAttrs(i)} onclick="markScene(${i},event)"><img draggable=false src="${thumbs[p.ref]}"><div><b>${video() ? stamp(start(i)) : "Page " + (i + 1)}</b><small>${video() ? round(p.d) + " s" : ""} ${esc(scene(p).name)}</small></div></div>
-<div class="words">${p.words.map((w, j) => '<span oncontextmenu="phraseMenu(event,' + i + "," + j + ')" draggable=true ondragstart="dragPhrase(event,' + i + "," + j + ')" onclick="hitWord(' + i + "," + j + ',event)" class="' + (i === idx && (phrase.includes(w) || list().some((o) => o.ids?.some((k) => w.ids.includes(k)))) ? "lit" : "") + '">' + esc(w.text) + "</span>" + ("\n".repeat(Math.min(10, w.br || 0)) || " ")).join("")}</div></article>`,
+      ) => `<article id="nav${i}" class="${sceneSelected(i) ? "chosen" : ""}"><div class="head" ${dragAttrs(i)} onclick="markScene(${i},event)"><img draggable=false src="${thumbs[p.ref]}"><div><b>${esc(sceneName(i))}</b><small>${video() ? stamp(start(i)) + " · " + round(p.d) + " s" : ""}</small></div></div>
+<div class="words">${p.words.map((w, j) => '<span oncontextmenu="phraseMenu(event,' + i + "," + j + ')" draggable=true ondragstart="dragPhrase(event,' + i + "," + j + ')" onclick="hitWord(' + i + "," + j + ',event)" class="' + (phrase.includes(w) || (i === idx && list().some((o) => o.ids?.some((k) => w.ids.includes(k)))) ? "lit" : "") + '">' + esc(w.text) + "</span>" + ("\n".repeat(Math.min(10, w.br || 0)) || " ")).join("")}</div></article>`,
     )
     .join("");
   $("phrase").innerHTML = phrase.length
@@ -193,7 +219,9 @@ function nav() {
       'Drag to canvas</small><div class="row">' +
       (phrase.length > 1 || phrase[0].members
         ? btn(
-            phrase.length === 1 ? "Ungroup phrase" : "Group phrase",
+            phrase[0].expression || phrase.length === 1
+              ? "Ungroup phrase"
+              : "Group phrase",
             "groupPhrase()",
             "active",
           )
@@ -215,20 +243,99 @@ function hitWord(i, j, e) {
     correct();
   }
 }
-function dragPhrase(e, i, j) {
-  if (i !== idx) {
-    if (!video()) {
-      e.dataTransfer.setData(
-        "application/x-studio-page",
-        P.seq[i].words[j].text,
-      );
-      return;
+let transfer;
+function transcriptPosition(w) {
+  // Each occurrence has its own local edit map, even if two clips reuse the same source.
+  let i = P.seq.findIndex((p) => p.words.includes(w));
+  if (i < 0) return;
+  if (!video()) return { i, a: 0 };
+  let p = P.seq[i],
+    a = w.a;
+  if (!Number.isFinite(a) || a < 0 || a > p.d) return;
+  let raw = media.raw?.words?.find((v) => v.id === w.ids[0]);
+  if (raw && p.parts.some((x) => x.src != null)) {
+    let offset = 0,
+      best;
+    for (let part of p.parts) {
+      if (
+        part.src != null &&
+        raw.a >= part.src - 1e-7 &&
+        raw.a < part.src + part.d
+      ) {
+        let local = offset + Math.max(0, raw.a - part.src);
+        if (best == null || Math.abs(local - a) < Math.abs(best - a))
+          best = local;
+      }
+      offset += part.d;
     }
-    e.preventDefault();
-    return toast("Select the scene first");
+    if (best != null) a = best;
   }
-  if (!phrase.includes(place().words[j])) phrase = [place().words[j]];
-  e.dataTransfer.setData("text/plain", phrase.map((w) => w.text).join(" "));
+  let project = start(i) + a;
+  let dest = P.seq.findIndex((q, k) => project < start(k) + q.d);
+  if (dest < 0) dest = P.seq.length - 1;
+  return { i: dest, a: project - start(dest) };
+}
+function dragPhrase(e, i, j) {
+  let w = P.seq[i].words[j],
+    words = phrase.includes(w) ? phrase : [w];
+  if (w.expression)
+    words = P.seq
+      .flatMap((p) => p.words)
+      .filter((v) => v.expression === w.expression)
+      .sort((a, b) => a.ordinal - b.ordinal);
+  let pos = transcriptPosition(words[0]);
+  if (!pos) {
+    e.preventDefault();
+    return toast(
+      "Missing or invalid transcript timestamp. Check this word’s timing.",
+    );
+  }
+  transfer = { ...pos, words: clone(words), key: uid() };
+  e.dataTransfer.setData("application/x-studio-expression", transfer.key);
+  e.dataTransfer.setData("text/plain", words.map((v) => v.text).join(" "));
+  e.dataTransfer.effectAllowed = "copy";
+  // Removing the original draggable here cancels Chromium's native drag.
+  document.addEventListener(
+    "dragend",
+    () => {
+      if (transfer) {
+        transfer = null;
+        refresh();
+      }
+    },
+    { once: true },
+  );
+  if (pos.i !== idx) t = pos.a;
+  idx = sceneAnchor = pos.i;
+  sceneSet = [idx];
+  phrase = words;
+  sel = [];
+  tool = "Select";
+  stop();
+  for (let selector of ["#nav article", "#strip .clip"])
+    document
+      .querySelectorAll(selector)
+      .forEach((n, k) => n.classList.toggle("chosen", k === idx));
+  navigation();
+  $("board").classList.add("destination");
+}
+function dropPhrase(e) {
+  e.preventDefault();
+  let d = transfer;
+  if (!d || e.dataTransfer.getData("application/x-studio-expression") !== d.key)
+    return;
+  transfer = null;
+  let r = stage.content.getBoundingClientRect();
+  let x = ((e.clientX - r.left) * P.w) / r.width,
+    y = ((e.clientY - r.top) * P.h) / r.height;
+  if (x < 0 || x > P.w || y < 0 || y > P.h) {
+    refresh();
+    return;
+  }
+  idx = d.i;
+  d.words[0].a = d.a;
+  label(d.words.map((w) => w.text).join(" "), x, y, null, d.words);
+  quickPicker(obj());
 }
 function pick(v) {
   if (v === "Image") {
@@ -275,19 +382,27 @@ function color(title, k, v) {
 }
 function panels() {
   positionModes();
-  $("tools").innerHTML =
-    Object.entries(tools)
-      .map(([k, v]) =>
-        ib(
-          k === "Shape" ? shapeIcons[shape] : v,
-          k,
-          "pick('" + k + "')",
-          tool === k,
-        ),
-      )
-      .join("") +
-    "<hr>" +
-    ib("clipboard-paste", "Paste to selected scenes", "destinations()");
+  $("board").classList.toggle(
+    "selectedScene",
+    !sel.length && sceneSelected(idx),
+  );
+  $("tools").innerHTML = Object.entries(tools)
+    .map(([k, v]) =>
+      ib(
+        k === "Shape" ? shapeIcons[shape] : v,
+        k,
+        "pick('" + k + "')",
+        tool === k,
+      ),
+    )
+    .join("");
+  $("flyout")?.remove();
+  if (tool === "Shape" && shapeOpen) {
+    $("center").insertAdjacentHTML("beforeend", shapeChoices());
+    let r = $("tools").querySelector("[title=Shape]").getBoundingClientRect();
+    $("flyout").style.cssText =
+      "top:" + r.top + "px;left:" + (r.right + 6) + "px";
+  }
   let o = obj(),
     multi = sel.length > 1,
     ctx = "",
@@ -295,34 +410,17 @@ function panels() {
   if (!o) {
     ctx =
       tool === "Shape"
-        ? shapeChoices()
+        ? ""
         : tool === "Connector"
           ? "Drag between objects or free points. Drag the violet circle to bend."
           : tool === "Select"
             ? "Select an object or drag words from the narrative."
             : "Click for a label or drag a text box.";
-    let p = place();
     body =
-      '<label>Name<input placeholder="Optional" value="' +
-      esc(scene().name) +
-      '" onchange="edit(()=>scene().name=this.value)"></label><label>Background<input type=color value="' +
-      scene().bg +
-      '" onchange="edit(()=>scene().bg=this.value)"></label>' +
-      btn(
-        "Apply background to all",
-        "edit(()=>P.seq.forEach(p=>scene(p).bg=scene().bg))",
-      ) +
-      (video()
-        ? (p.parts.some((x) => x.src != null)
-            ? "<p>Duration · " + round(p.d) + " s</p>"
-            : num("Duration · seconds", p.d, "duration(+this.value)", 0.1)) +
-          btn("Add silent hold", "hold()")
-        : "") +
-      "<h4>Composition</h4>" +
-      btn("Duplicate artwork", "addScene('art')") +
-      btn("Duplicate full scene", "addScene('full')") +
-      btn("Delete & merge", "deleteScene()") +
-      (video() ? btn("Remove with audio", "deleteScene(true)", "danger") : "");
+      tool === "Pencil"
+        ? `<label>Smoothing<input role=switch type=checkbox ${smoothPen ? "checked" : ""} onchange="smoothPen=this.checked"></label>`
+        : sceneProperties();
+    if (tool === "Pencil") ctx = "";
   } else if (multi) {
     ctx =
       btn("Group", "group()") +
@@ -385,6 +483,9 @@ function panels() {
     }
     ctx += ib("copy", "Copy", "copy()") + ib("trash-2", "Delete", "remove()");
 
+    if (nodes[o.id]?.overflow)
+      body +=
+        "<strong class=warning>Text overflows. Enlarge the box to reveal all text.</strong>";
     body +=
       "<label>Opacity " +
       Math.round(o.opacity * 100) +
@@ -393,6 +494,9 @@ function panels() {
       '" onchange="setProp(\'opacity\',this.value/100)"></label>';
     if (video()) body += visibilityPanel(o);
   }
+  if (o) ctx += ib("copy-plus", "Duplicate", "copy();paste()");
+  if (clip.length)
+    ctx += ib("clipboard-paste", "Paste to selected scenes", "destinations()");
   $("context").innerHTML = ctx;
   $("inspector").innerHTML =
     '<b class="type">Type · ' +
@@ -480,7 +584,12 @@ function until(v) {
   edit(() => (obj().b = v === "Scene end" ? null : place().d));
 }
 window.onkeydown = (e) => {
-  if (!P || $("modal").open || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName))
+  if (
+    transfer ||
+    !P ||
+    $("modal").open ||
+    /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)
+  )
     return;
   if (e.target.isContentEditable) return;
   if (playing && e.key !== " " && e.key !== "Escape") return;
@@ -506,7 +615,9 @@ window.onkeydown = (e) => {
         },
         g: e.shiftKey ? groupPhrase : group,
         a: () => {
-          sel = objects().map((o) => o.id);
+          sel = objects()
+            .filter((o) => !o.lock && !o.hidden)
+            .map((o) => o.id);
           refresh();
         },
       }[key]

@@ -637,6 +637,7 @@ fieldset > button {
   border-top-color: var(--violet);
 }
 #notice:not(:empty) {
+  pointer-events: none;
   position: fixed;
   bottom: 26px;
   left: 50%;
@@ -754,4 +755,138 @@ a {
 }
 #prop details {
   overflow: visible;
+}
+#board.selectedScene,
+#board.destination {
+  outline: 3px solid #00877b;
+  outline-offset: 1px;
+}
+#board.destination {
+  box-shadow: 0 0 0 9px #0aa89d35;
+}
+#sceneTitle {
+  position: absolute;
+  top: -31px;
+  left: 0;
+  font-weight: 700;
+  color: #005c55;
+  max-width: 90%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: text;
+  padding: 2px 4px;
+}
+#sceneTitle:focus {
+  background: white;
+  outline: 2px solid teal;
+}
+article.chosen,
+.clip.chosen {
+  background: #c3f2ea;
+  border-color: #008477;
+  box-shadow: inset 0 0 0 2px #008477;
+}
+article.chosen .head img {
+  outline: 2px solid #008477;
+}
+#time header {
+  overflow-x: auto;
+  white-space: nowrap;
+}
+#commands {
+  border-left: 1px solid var(--line);
+  padding-left: 5px;
+}
+#commands button:disabled {
+  opacity: 0.4;
+}
+#tools button[title="Shape"] {
+  position: relative;
+}
+#tools button[title="Shape"]::after {
+  content: "";
+  position: absolute;
+  bottom: 4px;
+  right: 4px;
+  border: 3px solid transparent;
+  border-right-color: currentColor;
+  border-bottom-color: currentColor;
+}
+#flyout {
+  position: fixed;
+  display: flex;
+  z-index: 10;
+  padding: 4px;
+  background: white;
+  border-radius: 8px;
+  box-shadow: 0 4px 16px #13383a30;
+}
+#flyout img {
+  width: 21px;
+  height: 21px;
+}
+#inspector .durationRow,
+#inspector .bgRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  gap: 3px;
+  white-space: nowrap;
+}
+.durationRow input {
+  width: 66px;
+  padding: 6px 3px;
+}
+.bgRow label {
+  gap: 4px;
+}
+#inspector h4 {
+  font-weight: 700;
+  margin: 12px 0 5px;
+}
+.warning {
+  color: #a83a13;
+}
+input[role="switch"] {
+  appearance: none;
+  flex: none;
+  position: relative;
+  width: 30px;
+  height: 17px;
+  border-radius: 20px;
+  border: none;
+  background: #91a4a4;
+  padding: 0;
+  margin: 0;
+  cursor: pointer;
+}
+input[role="switch"]::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: white;
+}
+input[role="switch"]:checked {
+  background: var(--teal);
+}
+input[role="switch"]:checked::after {
+  left: 15px;
+}
+#time button[role="switch"]::after {
+  content: "";
+  width: 16px;
+  height: 10px;
+  background:
+    radial-gradient(circle at 5px 5px, white 3px, transparent 4px), #91a4a4;
+  border-radius: 6px;
+}
+#time button[aria-checked="true"]::after {
+  background:
+    radial-gradient(circle at 11px 5px, white 3px, transparent 4px), var(--teal);
 }

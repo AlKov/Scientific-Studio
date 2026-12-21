@@ -138,8 +138,7 @@ async function main() {
       });
       assert.equal(await run(() => P.seq.length), 2);
       assert.ok(Math.abs((await run(() => total())) - original) < 0.0001);
-      p.once("dialog", (d) => d.accept("1"));
-      await run(() => hold());
+      await run(() => setHold(1));
       assert.ok(Math.abs((await run(() => total())) - original - 1) < 0.001);
       await run(() => {
         sel = [objects()[0].id];

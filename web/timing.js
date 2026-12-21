@@ -19,7 +19,11 @@ function sliceMedia(p, a, b) {
     let l = Math.max(offset, a),
       r = Math.min(offset + x.d, b);
     if (r > l)
-      parts.push({ d: r - l, src: x.src == null ? null : x.src + l - offset });
+      parts.push({
+        ...x,
+        d: r - l,
+        src: x.src == null ? null : x.src + l - offset,
+      });
     offset += x.d;
   }
   let words = p.words
@@ -117,41 +121,54 @@ function reorder(i, j) {
     t = 0;
   });
 }
-function deleteScene(cut = false) {
-  if (P.seq.length < 2) return toast("Keep at least one scene");
+function deleteScene() {
+  let ids = selectedScenes();
   if (
+    ids.some((i) => P.seq[i].parts.some((v) => v.src != null)) &&
     !confirm(
-      cut
-        ? "Remove this scene and its narration from the sequence?"
-        : "Delete artwork and merge the narrative into the neighboring scene?",
+      "Delete selected scenes and their narration from the sequence? The original recording stays intact.",
     )
   )
     return;
   edit(() => {
-    let [p] = P.seq.splice(idx, 1);
-    delete P.defs[p.ref];
-    if (idx) {
-      idx--;
-      if (!cut) Object.assign(place(), join(place(), p));
-    } else if (!cut) {
-      Object.assign(place(), join(p, place()));
-      walk(objects(), (o) => {
-        o.a += p.d;
-        if (o.b != null) o.b += p.d;
-      });
+    P.seq = P.seq.filter((p, i) => !ids.includes(i));
+    if (!P.seq.length) {
+      let p = blank();
+      P.seq = [p];
+      P.defs[p.ref] = def();
     }
+    for (let ref of Object.keys(P.defs))
+      if (!P.seq.some((p) => p.ref === ref)) delete P.defs[ref];
+    idx = Math.min(ids[0], P.seq.length - 1);
     t = 0;
     sel = [];
     phrase = [];
   });
 }
-function hold() {
-  let d = +prompt("Silent seconds to append", "2");
-  if (d > 0 && d < 3600)
-    edit(() => {
-      place().parts.push({ src: null, d });
-      place().d += d;
+function endHold(p) {
+  let last = p.parts.at(-1);
+  return p.parts.length > 1 &&
+    last.src == null &&
+    (last.hold || p.parts.at(-2).src != null)
+    ? last.d
+    : 0;
+}
+function setHold(d) {
+  let p = place(),
+    old = endHold(p);
+  if (!Number.isFinite(d) || d < 0 || d > 86400 || p.d - old + d < 0.01)
+    return panels();
+  if (d === old) return;
+  edit(() => {
+    if (old) p.parts.pop();
+    if (d) p.parts.push({ src: null, d, hold: true });
+    p.d = p.d - old + d;
+    t = Math.min(t, p.d);
+    walk(objects(), (o) => {
+      if (o.a >= p.d) o.a = Math.max(0, p.d - 0.01);
+      if (o.b != null) o.b = Math.min(o.b, p.d);
     });
+  });
 }
 function duration(d) {
   if (!Number.isFinite(d) || d < 0.1 || d > 86400) return;
@@ -199,7 +216,7 @@ function boundary(i, x, free) {
   });
 }
 function chooseScene(i, x = 0) {
-  sceneSet = [];
+  sceneSet = [i];
   sceneAnchor = i;
   stop();
   idx = i;
@@ -228,10 +245,20 @@ function seek(x) {
   clock();
 }
 function wordClick(i, j, e) {
-  if (e.shiftKey && i !== idx && phrase.length)
-    return toast(
-      "Move or merge scene boundaries before grouping across scenes.",
-    );
+  let w = P.seq[i].words[j],
+    all = P.seq.flatMap((q) => q.words);
+  if (
+    e.shiftKey &&
+    phrase.length &&
+    (i !== idx || !place().words.includes(phrase.at(-1)))
+  ) {
+    let a = all.indexOf(place().words[anchor] || phrase[0]),
+      b = all.indexOf(w);
+    phrase = all.slice(Math.min(a, b), Math.max(a, b) + 1);
+    nav();
+    timeline();
+    return;
+  }
   if (previewing) stop();
   if (i !== idx) {
     sceneSet = [];
@@ -241,6 +268,10 @@ function wordClick(i, j, e) {
   }
   if (!e.shiftKey || anchor == null || anchor < 0) anchor = j;
   phrase = place().words.slice(Math.min(anchor, j), Math.max(anchor, j) + 1);
+  if (w.expression && !e.shiftKey)
+    phrase = all
+      .filter((v) => v.expression === w.expression)
+      .sort((a, b) => a.ordinal - b.ordinal);
   t = place().words[j].a;
   nav();
   panels();
@@ -248,6 +279,8 @@ function wordClick(i, j, e) {
   paint();
 }
 function correct() {
+  if (phrase.some((w) => !place().words.includes(w)))
+    return toast("Correct individual words before grouping across scenes.");
   if (!phrase.length) return;
   let text = prompt(
     "Correct phrase • source timing is preserved",
@@ -276,6 +309,9 @@ function correct() {
   });
 }
 function clock() {
+  if ($("splitAction"))
+    $("splitAction").disabled =
+      playing || idx !== selectedScenes()[0] || t <= 0 || t >= place().d;
   let x = start(idx) + t;
   if ($("clock")) $("clock").textContent = stamp(x) + " / " + stamp(total());
   if ($("needle")) {
@@ -298,6 +334,7 @@ function stop(keep = false) {
   sources = [];
   playing = false;
   previewing = keep;
+  if (P && $("commands")) sceneCommands();
   if ($("play")) {
     $("play").textContent = "Play";
     $("exit").hidden = !keep;
@@ -321,6 +358,7 @@ function play(
   playEnd = b;
   playOrigin = audioCtx.currentTime + 0.035;
   playing = previewing = true;
+  sceneCommands();
   $("play").textContent = "Pause";
   $("exit").hidden = false;
   if (buffer && !muted)
@@ -356,7 +394,14 @@ function tick() {
 }
 function replay() {
   stop();
-  play(start(idx) + phrase[0].a, start(idx) + phrase.at(-1).b);
+  let spans = phrase.map((w) => {
+    let p = transcriptPosition(w);
+    return [start(p.i) + p.a, start(p.i) + p.a + w.b - w.a];
+  });
+  play(
+    Math.min(...spans.map((s) => s[0])),
+    Math.max(...spans.map((s) => s[1])),
+  );
 }
 function stamp(x) {
   return (
@@ -390,6 +435,7 @@ function interval(a, b, o = obj()) {
   });
 }
 function timeline() {
+  sceneCommands();
   if (!video()) return;
   let os = sel.length === 1 ? obj() : null,
     html = "",
@@ -432,8 +478,8 @@ function timeline() {
         ')" title="' +
         esc(w.text) +
         '" class="token ' +
-        (i === idx &&
         (phrase.includes(w) ||
+        (i === idx &&
           list().some((o) => o.ids?.some((id) => w.ids.includes(id))))
           ? "lit"
           : "") +

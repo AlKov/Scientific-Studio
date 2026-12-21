@@ -65,7 +65,7 @@ function globalSettings() {
 ${selectBox("pattern", ["Solid", "Dashed", "Dotted"], prefs.dash)}</div>
 <label>Connector ${selectBox("arrow", ["Line", "Arrow", "Inhibit"], prefs.cap)}</label>
 <label>Stroke ends ${selectBox("ends", ["round", "butt", "square"], prefs.end)}</label>
-<label>Animate new objects<input type=checkbox id=animate ${prefs.animated ? "checked" : ""}></label>
+<label>Animate new objects<input type=checkbox role=switch id=animate ${prefs.animated ? "checked" : ""}></label>
 <label>Official catalog URL<input id=globalCatalog value="${esc(localStorage.catalog || "")}"></label>
 <div class=row>${btn("Asset Library", "savePrefs(true)")}${btn("Cancel", "closePrefs()")}${btn("Save defaults", "savePrefs()", "primary")}</div>`,
   );

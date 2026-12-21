@@ -6,7 +6,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 base = Path(__file__).resolve().parent
 dest = base.parent / "output"
 dest.mkdir(exist_ok=True)
-paths = """README.md COVERAGE.md SPRINT.md sprint.cjs sprint-fixtures.py sprint-verify.py requirements.txt package.json package-lock.json
+paths = """README.md COVERAGE.md SPRINT.md SPRINT02.md sprint2.cjs sprint.cjs sprint-fixtures.py sprint-verify.py requirements.txt package.json package-lock.json
 model.sha256 setup-model.sh launch.sh server.py catalog.py verify.py check.py
 test.cjs subset.cjs bundle.py .gitignore fixtures/cell.svg fixtures/v2.svg fixtures/sample.txt
 fixtures/voice.wav fixtures/timed.json""".split()

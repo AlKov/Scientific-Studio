@@ -20,7 +20,7 @@ if [[ -e "$HOME/Applications/Scientific Studio.command" && ! -f "$base/current" 
   exit 1
 fi
 mkdir -p "$base" "$HOME/Applications"
-app=$(mktemp -d "$base/1.1.0.XXXXXX")
+app=$(mktemp -d "$base/1.2.0.XXXXXX")
 echo "Installing Scientific Studio for $arch in your user account."
 unzip -q Studio.zip -d "$app"
 cd "$app"

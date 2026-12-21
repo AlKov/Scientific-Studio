@@ -5,18 +5,50 @@ const shapeIcons = {
   Triangle: "triangle",
   Hexagon: "hexagon",
 };
+let smoothPen = true;
 function shapeChoices() {
   return shapeOpen
-    ? '<div class="row">' +
+    ? '<div id="flyout">' +
         Object.entries(shapeIcons)
-          .map(([s, i]) =>
-            btn(s, "pickShape('" + s + "')", s === shape ? "active" : "", i),
-          )
+          .map(([s, i]) => ib(i, s, "pickShape('" + s + "')", s === shape))
           .join("") +
         "</div>"
-    : "Drag to draw a " +
-        shape.toLowerCase() +
-        " · click the shape tool for more";
+    : "";
+}
+// Simplify a derived polyline. Preserve raw samples and both recorded endpoints.
+function smoothPoints(raw) {
+  if (raw.length <= 4) return raw;
+  let keep = new Set([0, raw.length - 2]),
+    stack = [[0, raw.length - 2]];
+  while (stack.length) {
+    let [a, b] = stack.pop(),
+      x = raw[a],
+      y = raw[a + 1],
+      dx = raw[b] - x,
+      dy = raw[b + 1] - y,
+      best = 4,
+      k;
+    for (let i = a + 2; i < b; i += 2) {
+      let u = raw[i] - x,
+        v = raw[i + 1] - y,
+        t = clamp((u * dx + v * dy) / (dx * dx + dy * dy || 1), 0, 1);
+      let d = (u - t * dx) ** 2 + (v - t * dy) ** 2;
+      if (d > best) {
+        best = d;
+        k = i;
+      }
+    }
+    if (k) {
+      keep.add(k);
+      stack.push([a, k], [k, b]);
+    }
+  }
+  let pts = [...keep].sort((a, b) => a - b).flatMap((i) => raw.slice(i, i + 2));
+  let copy = pts.slice();
+  for (let i = 2; i < pts.length - 2; i++)
+    pts[i] = 0.9 * pts[i] + 0.05 * (copy[i - 2] + copy[i + 2]);
+
+  return pts;
 }
 const pathObject = (o) => o.type === "Connector" || o.shape === "Freehand path";
 function constrainAnimation(o, d) {
@@ -116,7 +148,9 @@ function appearance(o) {
           '" aria-label="' +
           name +
           '" class="' +
-          (o[key] === name ? "active" : "") +
+          ((o[key] ?? (key === "direction" ? "Right" : "")) === name
+            ? "active"
+            : "") +
           '" onclick="' +
           esc(fn(name)) +
           '">' +
@@ -158,16 +192,18 @@ function appearance(o) {
   }
   if (o.type === "Connector") {
     if (o.cap !== "Line")
-      body += seg(
-        ["Left", "Right", "Both"],
-        o.direction || "Right",
-        "(v=>setProp('direction',v))",
+      body += row(
+        [
+          ["Left", o.cap === "Arrow" ? "⟵" : "⊢"],
+          ["Right", o.cap === "Arrow" ? "⟶" : "⊣"],
+          ["Both", o.cap === "Arrow" ? "⟷" : "⊢⊣"],
+        ],
+        "direction",
+        (v) => prop("direction", v),
       );
-    body += seg(
-      ["Straight", "Curved"],
-      o.dx || o.dy ? "Curved" : "Straight",
-      "bend",
-    );
+    body += `<label>Curved<input id=curve type=checkbox role=switch ${o.dx || o.dy ? "checked" : ""} onchange="bend(this.checked)"></label>`;
+  } else if (o.points) {
+    body += `<label>Smoothing<input id=smoothing type=checkbox role=switch ${o.smooth ? "checked" : ""} onchange="setProp('smooth',this.checked)"></label>`;
   } else if (!o.points)
     body += color("Fill", "fill", o.fill) + btn("No fill", prop("fill", null));
   return body;
@@ -176,22 +212,27 @@ function bend(v) {
   let o = obj(),
     [p, , q] = nodes[o.id].handles;
   edit(() => {
-    o.dx = v === "Curved" ? (q.y - p.y) * 0.28 : 0;
-    o.dy = v === "Curved" ? (p.x - q.x) * 0.28 : 0;
+    if (!v) o.lastCurve = [o.dx, o.dy];
+    [o.dx, o.dy] = v
+      ? o.lastCurve || [(q.y - p.y) * 0.28, (p.x - q.x) * 0.28]
+      : [0, 0];
   });
 }
 function visibilityPanel(o) {
   let len = (o.b ?? place().d) - o.a;
   return (
-    "<h4>Visibility</h4>" +
-    num("Appear · s", o.a, "interval(+this.value,obj().b)") +
+    "<h4>On timeline</h4>" +
+    num("Start position · s", o.a, "interval(+this.value,obj().b)") +
+    "<div>End position</div>" +
     seg(
       ["Scene end", "Custom"],
       o.b == null ? "Scene end" : "Custom",
       "until",
     ) +
-    (o.b != null ? num("Hide · s", o.b, "interval(obj().a,+this.value)") : "") +
-    "<label>Animation<input id=animated type=checkbox " +
+    (o.b != null
+      ? num("Custom end · s", o.b, "interval(obj().a,+this.value)")
+      : "") +
+    "<label>Animation<input id=animated role=switch type=checkbox " +
     (o.animated ? "checked" : "") +
     " onchange=\"setProp('animated',this.checked)\"></label>" +
     (o.animated
@@ -205,10 +246,7 @@ function visibilityPanel(o) {
           0.001,
           len,
         )
-      : "") +
-    "<details><summary>More timing</summary>" +
-    btn("Split object at playhead", "splitObject()") +
-    "</details>"
+      : "")
   );
 }
 function positionModes() {
@@ -252,7 +290,7 @@ function positionModes() {
       v.bottom - box.offsetHeight - 3,
     ) + "px";
 }
-function typeOnBoard(x, y, w, o) {
+function typeOnBoard(x, y, w, o, h = o?.boxHeight) {
   let area = document.createElement("textarea"),
     style = o || base("Text", x, y);
   let n = o && nodes[o.id].findOne("Text"),
@@ -276,7 +314,7 @@ function typeOnBoard(x, y, w, o) {
   area.style.cssText =
     "position:absolute;left:0;top:0;transform-origin:top left;transform:matrix(" +
     m.join(",") +
-    ");padding:0;background:#ffffffee;outline:2px solid teal;overflow:hidden;resize:none;line-height:1.2;font-family:" +
+    ");padding:0;background:transparent;border:0;border-radius:0;caret-color:currentColor;outline:none;overflow:hidden;resize:none;line-height:1.2;font-family:" +
     style.font +
     ";font-size:" +
     style.size +
@@ -288,6 +326,7 @@ function typeOnBoard(x, y, w, o) {
     (style.italic ? "italic" : "normal") +
     ";text-align:" +
     style.align;
+  if (w) area.style.outline = "2px solid teal";
   $("board").append(area);
   area.oninput = () => {
     area.style.width =
@@ -303,7 +342,11 @@ function typeOnBoard(x, y, w, o) {
         )) + "px";
     area.style.height = "1px";
     area.style.height =
-      Math.max(style.size * 1.4, area.scrollHeight + 4) + "px";
+      (h || Math.max(style.size * 1.4, area.scrollHeight + 4)) + "px";
+    if (h) {
+      area.style.overflowY = "auto";
+      area.style.outlineColor = area.scrollHeight > h + 1 ? "#bc461b" : "teal";
+    }
   };
   area.oninput();
   area.focus();
@@ -330,6 +373,6 @@ function typeOnBoard(x, y, w, o) {
       return;
     }
     if (o) edit(() => (o.text = area.value));
-    else label(area.value, x, y, w);
+    else label(area.value, x, y, w, [], h);
   };
 }

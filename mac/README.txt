@@ -1,4 +1,4 @@
-Scientific Studio 1.1.0 for Intel Macs with macOS 11 or newer
+Scientific Studio 1.2.0 for Intel Macs with macOS 11 or newer
 Internet needed during initial setup
 Before updating, back up your Projects folder and stop the old app with Control-C.
 

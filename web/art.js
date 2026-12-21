@@ -58,12 +58,13 @@ function add(o) {
     tool = "Select";
   });
 }
-function label(text, x, y, w, words = []) {
+function label(text, x, y, w, words = [], boxHeight) {
   if (text)
     add({
       ...base("Text", x, y),
       text,
       w,
+      boxHeight,
       ids: words.flatMap((v) => v.ids),
       a: video() ? (words[0]?.a ?? clamp(t, 0, place().d - 0.001)) : 0,
       anim: words.length ? "Reveal" : "None",
@@ -92,7 +93,7 @@ function makeNode(o, time) {
     g.add(
       new K.Line({
         ...style,
-        points: trace(o.points, fraction),
+        points: trace(o.smooth ? smoothPoints(o.points) : o.points, fraction),
         hitStrokeWidth: 18,
       }),
     );
@@ -163,6 +164,11 @@ function makeNode(o, time) {
         lineHeight: 1.2,
         width: o.w || undefined,
       });
+      if (o.boxHeight && o.type === "Text") {
+        g.overflow = n.height() > o.boxHeight + 0.01;
+        n.height(o.boxHeight);
+        g.clip({ x: 0, y: 0, width: o.w, height: o.boxHeight });
+      }
       if (o.type === "Image") {
         let x = (o.iw - n.width()) / 2,
           y = (o.ih - n.height()) / 2;
@@ -257,32 +263,20 @@ function mount() {
   });
   stage.on("mousemove", move);
   stage.on("mouseup", up);
-  $("board").ondragover = (e) => e.preventDefault();
-  $("board").ondrop = (e) => {
-    e.preventDefault();
-    let pageText = e.dataTransfer.getData("application/x-studio-page");
-    if (pageText && !video()) {
-      let r = $("board").getBoundingClientRect();
-      label(
-        pageText,
-        (e.clientX - r.left) / scale,
-        (e.clientY - r.top) / scale,
-      );
-      return;
+  stage.on("mouseleave", () => {
+    if (drawing) {
+      drawing.n.destroy();
+      drawing = null;
+      layer.draw();
     }
-    if (phrase.length) {
-      stop();
-      let r = $("board").getBoundingClientRect();
-      label(
-        phrase.map((w) => w.text).join(" "),
-        (e.clientX - r.left) / scale,
-        (e.clientY - r.top) / scale,
-        null,
-        phrase,
-      );
-      quickPicker(obj());
+  });
+  $("board").ondragover = (e) => {
+    if (transfer) {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "copy";
     }
   };
+  $("board").ondrop = dropPhrase;
   $("viewport").onscroll = positionModes;
   fit();
 }
@@ -337,12 +331,25 @@ function paint(time = null) {
 }
 function decorate() {
   tr?.destroy();
+  layer.find(".selectionEdge").forEach((n) => n.destroy());
+  if (sel.length > 1)
+    for (let o of editable().filter((o) => o.type === "Connector" && !o.hidden))
+      layer.add(
+        new K.Rect({
+          ...nodes[o.id].getClientRect({ relativeTo: layer }),
+          name: "selectionEdge",
+          stroke: "#08766b",
+          strokeWidth: 1 / scale,
+          listening: false,
+        }),
+      );
   layer.find(".knob").forEach((n) => n.destroy());
   let os = editable().filter((o) => !o.hidden);
   if (os.length === 1 && os[0].type === "Connector") {
     let o = os[0],
       g = nodes[o.id];
     g.handles.forEach((p, i) => {
+      if (i === 1 && !o.dx && !o.dy) return;
       let n = new K.Circle({
         ...p,
         name: "knob",
@@ -400,6 +407,10 @@ function commitTransform() {
     Object.assign(o, trans(n.attrs));
     if (o.type === "Text" && o.w) {
       o.w = Math.max(15, o.w * o.scaleX);
+      if (o.boxHeight) {
+        o.boxHeight = Math.max(10, o.boxHeight * o.scaleY);
+        o.scaleY = 1;
+      }
       o.scaleX = 1;
     }
   }
@@ -439,8 +450,10 @@ function down(e) {
     stop();
     if (tool === "Select") {
       sel = [];
-      panels();
-      timeline();
+      sceneSet = [idx];
+      sceneAnchor = idx;
+      phrase = [];
+      refresh();
       return;
     }
   }
@@ -449,7 +462,19 @@ function down(e) {
       (o) => nodes[o.id] === e.target || nodes[o.id].isAncestorOf(e.target),
     );
   if (tool === "Select") {
-    if (!o) {
+    if (!o || o.lock) {
+      sceneSet = [idx];
+      sceneAnchor = idx;
+      let n = new K.Rect({
+        ...p,
+        stroke: "#007a72",
+        strokeWidth: 1.5 / scale,
+        fill: "#15b8a624",
+        dash: [6 / scale, 3 / scale],
+        listening: false,
+      });
+      drawing = { p, n };
+      layer.add(n);
       sel = [];
       phrase = [];
     } else if (e.evt.shiftKey)
@@ -501,11 +526,34 @@ function up() {
   drawing = null;
   let points = tool === "Pencil" ? n.points() : null;
   n.destroy();
+  if (tool === "Select") {
+    let rect = {
+      x: Math.min(p.x, q.x),
+      y: Math.min(p.y, q.y),
+      width: Math.abs(q.x - p.x),
+      height: Math.abs(q.y - p.y),
+    };
+    if (Math.max(rect.width, rect.height) * scale > 3)
+      sel = objects()
+        .filter(
+          (o) =>
+            !o.lock &&
+            !o.hidden &&
+            K.Util.haveIntersection(
+              rect,
+              nodes[o.id].getClientRect({ relativeTo: layer }),
+            ),
+        )
+        .map((o) => o.id);
+    refresh();
+    return;
+  }
   if (points) {
     points.push(q.x, q.y);
     add({
       ...base("Shape", p.x, p.y),
       shape: "Freehand path",
+      smooth: smoothPen,
       points: points.map((v, i) => v - (i % 2 ? p.y : p.x)),
       style: "Draw along path",
       duration: 0.6,
@@ -516,7 +564,7 @@ function up() {
     y = Math.min(p.y, q.y),
     w = Math.abs(q.x - p.x),
     h = Math.abs(q.y - p.y);
-  if (tool === "Text box") typeOnBoard(x, y, w || 320);
+  if (tool === "Text box" && w > 5 && h > 5) typeOnBoard(x, y, w, null, h);
   if (tool === "Shape")
     add({ ...base("Shape", x, y), shape, w: w || 200, h: h || 140 });
   if (tool === "Connector")
@@ -593,6 +641,7 @@ function copies(os, reset = false) {
 }
 function copy() {
   clip = clone(list());
+  panels();
   for (let o of clip)
     if (o.type === "Connector") [o.p, , o.q] = nodes[o.id].handles;
 }
