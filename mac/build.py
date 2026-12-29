@@ -6,7 +6,7 @@ import subprocess
 
 inner = BytesIO()
 with ZipFile(inner, "w", ZIP_DEFLATED) as z:
-    for f in ['server.py','model.sha256','setup-model.sh','node_modules/konva/konva.min.js','node_modules/konva/LICENSE','node_modules/lucide-static/LICENSE']:
+    for f in ['server.py','narration_provider.py','model.sha256','setup-model.sh','node_modules/konva/konva.min.js','node_modules/konva/LICENSE','node_modules/lucide-static/LICENSE']:
         z.write(f)
     for f in sorted(Path('node_modules/lucide-static/icons').glob('*.svg')):
         z.write(f)

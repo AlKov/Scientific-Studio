@@ -244,69 +244,87 @@ function seek(x) {
   t = x - start(i);
   clock();
 }
+let transcriptAnchor = null;
 function wordClick(i, j, e) {
-  let w = P.seq[i].words[j],
+  const w = P.seq[i].words[j],
     all = P.seq.flatMap((q) => q.words);
-  if (
-    e.shiftKey &&
-    phrase.length &&
-    (i !== idx || !place().words.includes(phrase.at(-1)))
-  ) {
-    let a = all.indexOf(place().words[anchor] || phrase[0]),
-      b = all.indexOf(w);
-    phrase = all.slice(Math.min(a, b), Math.max(a, b) + 1);
-    nav();
-    timeline();
+  if (e.altKey) {
+    inlineWord(e.currentTarget, i, j, e);
     return;
   }
-  if (previewing) stop();
-  if (i !== idx) {
-    sceneSet = [];
-    idx = i;
-    anchor = null;
-    sel = [];
+  if (playing || previewing) stop();
+  if (e.shiftKey && all.includes(transcriptAnchor)) {
+    let a = all.indexOf(transcriptAnchor),
+      b = all.indexOf(w);
+    phrase = all.slice(Math.min(a, b), Math.max(a, b) + 1);
+  } else if (e.metaKey || e.ctrlKey) {
+    phrase = phrase.includes(w)
+      ? phrase.filter((v) => v !== w)
+      : all.filter((v) => v === w || phrase.includes(v));
+    transcriptAnchor = w;
+  } else {
+    phrase = w.expression
+      ? all
+          .filter((v) => v.expression === w.expression)
+          .sort((a, b) => a.ordinal - b.ordinal)
+      : [w];
+    transcriptAnchor = w;
   }
-  if (!e.shiftKey || anchor == null || anchor < 0) anchor = j;
-  phrase = place().words.slice(Math.min(anchor, j), Math.max(anchor, j) + 1);
-  if (w.expression && !e.shiftKey)
-    phrase = all
-      .filter((v) => v.expression === w.expression)
-      .sort((a, b) => a.ordinal - b.ordinal);
-  t = place().words[j].a;
+  sel = [];
   nav();
   panels();
   timeline();
   paint();
 }
+function placeWordCaret(el, event) {
+  if (!event) return;
+  let range = document.caretRangeFromPoint?.(event.clientX, event.clientY);
+  if (range && el.contains(range.startContainer)) {
+    let selection = getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+  }
+}
+function inlineWord(el, i, j, event = null) {
+  if (!el || el.isContentEditable) return;
+  const w = P.seq[i].words[j],
+    old = w.text;
+  let cancel = false;
+  el.draggable = false;
+  el.contentEditable = "plaintext-only";
+  el.classList.add("editingWord");
+  el.focus();
+  placeWordCaret(el, event);
+  el.onkeydown = (e) => {
+    e.stopPropagation();
+    if (e.key === "Enter" || e.key === "Escape") {
+      e.preventDefault();
+      cancel = e.key === "Escape";
+      el.blur();
+    }
+  };
+  el.onblur = () => {
+    let value = el.textContent.trim();
+    el.contentEditable = "false";
+    if (!cancel && value && value !== old)
+      edit(() => {
+        w.text = value;
+        phrase = [w];
+      });
+    else {
+      nav();
+      timeline();
+    }
+  };
+}
 function correct() {
-  if (phrase.some((w) => !place().words.includes(w)))
-    return toast("Correct individual words before grouping across scenes.");
-  if (!phrase.length) return;
-  let text = prompt(
-    "Correct phrase • source timing is preserved",
-    phrase.map((w) => w.text).join(" "),
-  );
-  if (!text?.trim()) return;
-  edit(() => {
-    let w = {
-      ...phrase[0],
-      members:
-        phrase.length > 1
-          ? phrase.map((v) => ({
-              ...v,
-              a: v.a - phrase[0].a,
-              b: v.b - phrase[0].a,
-            }))
-          : phrase[0].members,
-      text,
-      b: phrase.at(-1).b,
-      br: phrase.at(-1).br,
-      ids: phrase.flatMap((w) => w.ids),
-    };
-    anchor = place().words.indexOf(phrase[0]);
-    place().words.splice(anchor, phrase.length, w);
-    phrase = [w];
-  });
+  if (phrase.length !== 1)
+    return toast("Select one word to edit, or merge consecutive words first.");
+  const i = P.seq.findIndex((p) => p.words.includes(phrase[0])),
+    j = P.seq[i]?.words.indexOf(phrase[0]);
+  if (i < 0) return;
+  const el = document.querySelector("#nav" + i + ' [data-word="' + j + '"]');
+  inlineWord(el, i, j);
 }
 function clock() {
   if ($("splitAction"))
@@ -467,7 +485,7 @@ function timeline() {
       "s</div>";
     p.words.forEach((w, j) => {
       html +=
-        '<button draggable=true ondragstart="dragPhrase(event,' +
+        '<span tabindex=0 role=button draggable=true ondragstart="dragPhrase(event,' +
         i +
         "," +
         j +
@@ -478,10 +496,11 @@ function timeline() {
         ')" title="' +
         esc(w.text) +
         '" class="token ' +
-        (phrase.includes(w) ||
+        (phrase.includes(w) ? "lit " : "") +
+        (w.expression ? "wordGrouped " : "") +
         (i === idx &&
-          list().some((o) => o.ids?.some((id) => w.ids.includes(id))))
-          ? "lit"
+        list().some((o) => o.ids?.some((id) => w.ids.includes(id)))
+          ? "wordLinked"
           : "") +
         '" style="left:' +
         (x + w.a * tlZoom) +
@@ -493,7 +512,7 @@ function timeline() {
         j +
         ',event)">' +
         esc(w.text) +
-        "</button>";
+        "</span>";
     });
     x += width;
     if (i < P.seq.length - 1)

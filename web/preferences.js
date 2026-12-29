@@ -61,7 +61,7 @@ function globalSettings() {
 <textarea id=vocab rows=6 placeholder="One term per line or comma separated" oninput="countTerms()">${esc(prefs.vocabulary)}</textarea>
 <div class=row>${btn("Import vocabulary file", "$('vfile').click()", "active", "upload")}${btn("Undo import", "undoTerms()")}</div>
 <input hidden type=file id=vfile accept=".txt,.md,.csv,.docx,.xlsx" onchange="readTerms(this.files[0]);this.value=''"><small>CSV, TXT, MD, DOCX or XLSX · local hints for new transcriptions</small><div id=termPreview></div>
-<h4>New object defaults</h4><div class=row>Stroke <input type=color id=ink value="${prefs.stroke}"><input id=weight type=number min=1 max=200 step=1 value="${prefs.weight}"> px
+<h4>AI narration</h4>${btn("DeepSeek settings", "closePrefs();narrationSettings()")}<h4>New object defaults</h4><div class=row>Stroke <input type=color id=ink value="${prefs.stroke}"><input id=weight type=number min=1 max=200 step=1 value="${prefs.weight}"> px
 ${selectBox("pattern", ["Solid", "Dashed", "Dotted"], prefs.dash)}</div>
 <label>Connector ${selectBox("arrow", ["Line", "Arrow", "Inhibit"], prefs.cap)}</label>
 <label>Stroke ends ${selectBox("ends", ["round", "butt", "square"], prefs.end)}</label>

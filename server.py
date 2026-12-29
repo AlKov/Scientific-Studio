@@ -186,6 +186,50 @@ def preferences():
         row=c.execute("select doc from preferences where id=1").fetchone()
     return dict(settings=json.loads(row[0]) if row else {},location=str(root/'studio.db'))
 
+# Keep AI credentials separate from preferences, projects and portable backups.
+def narration_config():
+    from narration_provider import MODEL
+    file = root / "narration-provider.json"
+    d = json.loads(file.read_text()) if file.exists() else {}
+    return {"key": os.getenv("DEEPSEEK_API_KEY") or d.get("key", ""),
+            "model": d.get("model", MODEL), "enabled": d.get("enabled", False)}
+
+@app.route("/narration/settings", methods=["GET", "POST"])
+def narration_settings():
+    d = narration_config()
+    if request.method == "POST":
+        v = request.json
+        if not isinstance(v, dict):
+            abort(400)
+        if v.get("clear_key") and not os.getenv("DEEPSEEK_API_KEY"):
+            d["key"] = ""
+        elif v.get("key") and not os.getenv("DEEPSEEK_API_KEY"):
+            d["key"] = str(v["key"]).strip()
+        model = str(v.get("model", d["model"])).strip()
+        if not re.fullmatch(r"[a-zA-Z0-9_.-]{1,80}", model):
+            raise ValueError("Invalid model ID")
+        d.update(model=model, enabled=v.get("enabled") is True)
+        saved = dict(d)
+        if os.getenv("DEEPSEEK_API_KEY"):
+            saved.pop("key", None)
+        fd, name = tempfile.mkstemp(dir=root, prefix=".narration-")
+        with os.fdopen(fd, "w") as f:
+            json.dump(saved, f)
+        os.replace(name, root / "narration-provider.json")
+    return {"configured": bool(d["key"]), "model": d["model"],
+            "enabled": d["enabled"], "environment": bool(os.getenv("DEEPSEEK_API_KEY"))}
+
+@app.post("/narration/ai")
+def narration_ai():
+    from narration_provider import perform
+    d = narration_config()
+    payload = request.json
+    if not isinstance(payload, dict):
+        abort(400)
+    if payload.get("mode") != "test" and not d["enabled"]:
+        raise ValueError("Enable DeepSeek in Settings before sending transcript text.")
+    return perform(payload, d["key"], d["model"])
+
 @app.post("/folder")
 def folder():
     import platform

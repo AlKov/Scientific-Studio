@@ -42,6 +42,10 @@ async function textDoc(p, run, click, video = true) {
   await click("Continue");
   if (video) await click("Video");
   await click("Create project");
+  if (video) {
+    await p.waitForSelector("#review");
+    await click("Create video");
+  }
   await p.waitForSelector("#board");
   await p.waitForTimeout(300);
 }
@@ -105,14 +109,18 @@ async function main() {
       await p.fill("#lang", "en");
       await p.selectOption("#segment", "Manual");
       await click("Create project");
-      await p.waitForSelector("#board", { timeout: 90000 });
+      await p.waitForSelector("#review", { timeout: 90000 });
+      await click("Create video");
+      await p.waitForSelector("#board");
       let words = p.locator(".words span");
       assert.ok((await words.count()) > 4);
       await words.nth(1).click();
       await words.nth(2).click({ modifiers: ["Shift"] });
       let ids = await run(() => phrase.map((w) => w.id));
-      p.once("dialog", (d) => d.accept("travels through"));
+      await click("Merge words");
       await click("Correct");
+      await p.locator(".editingWord").fill("travels through");
+      await p.keyboard.press("Enter");
       assert.deepEqual(await run(() => phrase[0].ids), ids);
       await words
         .nth(1)

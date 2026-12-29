@@ -1,8 +1,10 @@
 # Scientific Studio
 
-Local scientific illustration and narrated video editor. The browser is the desktop UI. A Python process listens only on 127.0.0.1. No account, API key or public server is needed. Installation and model download need internet once.
+Local scientific illustration and narrated video editor. The browser is the desktop UI. A Python process listens only on 127.0.0.1. No account, API key or public server is needed for the core local workflow. Optional DeepSeek narration tools require an explicitly configured API key. Installation and model download need internet once.
 
 [Download Scientific Studio 1.2.0 for Intel Mac](https://raw.githubusercontent.com/AlKov/Scientific-Studio/main/mac/Scientific-Studio-Intel-Mac.zip) · [Upgrade steps and corrective sprint results](SPRINT02.md)
+
+**Development branch 1.3.0-dev.1:** Narration Studio, with source-word review, optional DeepSeek analysis and script regeneration. See [Sprint 03 execution report](SPRINT03.md). The link above remains the stable 1.2.0 Intel package; this source preview is not a stable packaged upgrade.
 
 ## Install on macOS
 
@@ -24,7 +26,7 @@ The model script downloads and checks the four files of Systran/faster-whisper-t
 ## First project
 
 1. Upload fixtures/voice.wav, choose English with code en and create a video. Alternatively paste text for illustrated pages or choose Video for estimated timing. The synthetic sample, artwork and transcript are test material.
-2. Drag any word directly to the canvas to activate its own scene. Click words to seek. Shift-click the last word of a phrase. Choose Group phrase to reuse the selection. Correct or replay it. Drag it onto the artboard. Double-click a word to correct it. Transcript changes leave the source recording and already placed labels intact.
+2. Video projects open Narration Studio first; review the slide cards, optionally enable DeepSeek in Settings, then choose Create video. In the visual editor drag any word directly onto the canvas to activate its own scene. Click selects, Shift-click extends selection, Cmd/Ctrl-click toggles words, Option-click edits inline. Cmd/Ctrl+G groups, Shift+Cmd/Ctrl+G ungroups and Option+Cmd/Ctrl+G merges selected adjacent words. Replay or seek with the timeline ruler. Transcript changes leave source audio and already placed labels intact.
 3. Use the tool rail to add text, a wrapping text box, an illustration, a shape or an arrow. Click Image and upload fixtures/cell.svg. Select a label and use Image + label to change its representation. Drag between objects to attach an arrow. Enable Curved and drag its violet handle to bend it. Shift-click objects to group or align. Select a layer to unlock it. Alt-drag pans a zoomed canvas.
 4. Drag timeline clips or navigator thumbnails to reorder. Drag the divider to transfer time. Option allows a free cut in estimated silence. Use the ruler to seek, then split with the scissors. Shift-click adjacent scenes to merge. Delete ripples the timeline and asks before removing narration from the sequence. Exit preview before manipulating art.
 5. Use Cmd or Ctrl with C, X, V, F (front), B (back), D (duplicate), G (group or ungroup), Z, Shift-Z, S or A. Paste keeps coordinates and resets visibility. After copying, use the contextual clipboard button to paste into multiple destinations. Space plays or pauses. Escape clears selection.
