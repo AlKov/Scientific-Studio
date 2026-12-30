@@ -3,6 +3,7 @@ set -eu
 umask 077
 trap 'echo "Setup stopped. Check the message above, then run the installer again."; read -r -p "Press Return to close." || true' ERR
 cd "$(dirname "$0")"
+seed_file="$PWD/DeepSeek.private.json"
 if [[ $(uname -s) != Darwin ]] || (( $(sw_vers -productVersion | cut -d. -f1) < 11 )); then
   echo "Requires macOS Big Sur 11 or later."
   exit 1
@@ -20,7 +21,7 @@ if [[ -e "$HOME/Applications/Scientific Studio.command" && ! -f "$base/current" 
   exit 1
 fi
 mkdir -p "$base" "$HOME/Applications"
-app=$(mktemp -d "$base/1.2.0.XXXXXX")
+app=$(mktemp -d "$base/1.3.0-dev.2.XXXXXX")
 echo "Installing Scientific Studio for $arch in your user account."
 unzip -q Studio.zip -d "$app"
 cd "$app"
@@ -35,6 +36,8 @@ export UV_PYTHON_INSTALL_DIR="$app/python" UV_NO_CONFIG=1
 echo "Installing the speech model…"
 sh setup-model.sh
 env/bin/python -c 'import server, faster_whisper, imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_version())'
+# Only seed an unconfigured personal install; existing settings are never overwritten.
+env/bin/python seed_provider.py "$base/Projects/narration-provider.json" "$seed_file"
 printf '%s\n' "$app" > "$app/current"
 mv "$app/current" "$base/current"
 install -m 700 launcher.command "$HOME/Applications/Scientific Studio.command"

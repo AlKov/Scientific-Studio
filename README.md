@@ -4,7 +4,7 @@ Local scientific illustration and narrated video editor. The browser is the desk
 
 [Download Scientific Studio 1.2.0 for Intel Mac](https://raw.githubusercontent.com/AlKov/Scientific-Studio/main/mac/Scientific-Studio-Intel-Mac.zip) · [Upgrade steps and corrective sprint results](SPRINT02.md)
 
-**Development branch 1.3.0-dev.1:** Narration Studio, with source-word review, optional DeepSeek analysis and script regeneration. See [Sprint 03 execution report](SPRINT03.md). The link above remains the stable 1.2.0 Intel package; this source preview is not a stable packaged upgrade.
+**Development branch 1.3.0-dev.2:** Narration Studio, with single-request plain-text DeepSeek analysis, local timestamp remapping, editable prompts and script regeneration. See [Corrective sprint](SPRINT04.md). The link above remains the stable 1.2.0 Intel package; this source preview is not a stable packaged upgrade.
 
 ## Install on macOS
 

@@ -347,7 +347,7 @@ async function createDoc() {
       wpm,
       config,
       media: { ...d, raw },
-      ...(mode === "Video" ? { review: seedReview(seq) } : {}),
+      ...(mode === "Video" ? { review: seedReview([p]) } : {}),
     });
     changed();
     await save();

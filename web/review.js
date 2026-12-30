@@ -34,6 +34,7 @@ function seedReview(seq) {
     .filter((c) => c.words.length);
   return {
     pending: true,
+    analysisState: "unreviewed",
     cards,
     duration: offset,
     corrections: [],
@@ -64,6 +65,7 @@ function reviewUndo(redo = false) {
   renderReview();
 }
 function openReview() {
+  reviewMessage = "";
   stop();
   observer?.disconnect();
   stage?.destroy();
@@ -87,6 +89,9 @@ function renderReview() {
     cards = shownCards(),
     draft = r.draftActive && r.draft;
   const pending = r.corrections.filter((c) => c.status === "pending");
+  const status = reviewMessage || r.analysisError || (r.analysisState === "complete"
+    ? "Analysis complete · " + sectionKinds.map((k,i) => sectionNames[i]+": "+r.cards.filter(c=>c.kind===k).length).join(" · ")
+    : "Unanalyzed transcript · scene divisions are provisional. Select Analyze to propose the narrative structure.");
   $("app").innerHTML = `<div id="review"><header class="top reviewTop">
     ${ib("orbit", "Projects", "home()")}<b>${esc(P.name)}</b><small id="state">${dirty ? "Unsaved" : "Saved"}</small>
     ${ib("undo-2", "Undo review edit", "reviewUndo()")}${ib("redo-2", "Redo review edit", "reviewUndo(true)")}${btn("Save", "save()")}
@@ -96,21 +101,22 @@ function renderReview() {
     <div class="reviewActions"><div><h2>Narration Studio</h2><small>${draft ? "Revised script · audio timing not yet generated" : "Source transcript · timing preserved"}</small></div>
     <div class="grow"></div>${r.draft ? seg(["Recorded", "Revised"], draft ? "Revised" : "Recorded", "reviewVersion") : ""}
     ${!draft ? btn("Analyze", "analyzeReview()", "", "sparkles") : ""}
+    ${r.lastAnalysis ? btn("Analysis details", "showAnalysisDetails()") : ""}
     ${btn("Regenerate script", "rewriteDialog('all')", "", "refresh-cw")}
     ${reviewRequest ? btn("Cancel request", "cancelReviewRequest()") : ""}</div>
-    <div class="reviewStatus" role="status">${esc(reviewMessage)}</div>
+    <div class="reviewStatus" role="status">${esc(status)}</div>
     <div class="reviewColumns">${sectionKinds
       .map(
         (
           kind,
           k,
-        ) => `<section class="reviewColumn"><header><b>${esc(r.headings?.[k] || sectionNames[k])}</b><div class="grow"></div>
+        ) => `<section class="reviewColumn"><header><b>${esc((k === 1 && !draft && r.analysisState === "unreviewed" ? "Unclassified narration" : r.headings?.[k] || sectionNames[k]))}</b><div class="grow"></div>
       ${ib("pencil", "Edit section heading", "renameReviewSection(" + k + ")")}
       ${ib("refresh-cw", "Regenerate section", "rewriteDialog('section'," + k + ")")}</header>
       <div class="reviewCards">${cards.map((c, i) => (c.kind === kind ? reviewCard(c, i, draft) : "")).join("") || '<p class="emptyReview">No slides in this section</p>'}</div></section>`,
       )
       .join("")}</div>
-    <section class="correctionTray"><header><b>Suggested corrections</b><small>${pending.length} pending</small><div class="grow"></div>
+    <section class="correctionTray"><header><b>Suggested corrections</b><small>${pending.length} pending${r.unmatchedCorrections?.length ? " · " + r.unmatchedCorrections.length + " not mapped" : ""}</small><div class="grow"></div>
       ${pending.length ? btn("Approve all", "approveCorrections()", "primary") : ""}</header>
       <div class="correctionChips">${
         pending
@@ -120,8 +126,8 @@ function renderReview() {
             ) => `<div class="correctionChip"><button onclick="locateCorrection('${esc(c.id)}')">${esc(c.original)} → ${esc(c.suggested)}</button>
       ${ib("check", "Accept correction", "approveCorrections('" + c.id + "')")}${ib("x", "Dismiss correction", "dismissCorrection('" + c.id + "')")}</div>`,
           )
-          .join("") || "<small>No pending suggestions</small>"
-      }</div></section>
+          .join("") || (r.analysisState === "complete" ? "<small>No pending suggestions</small>" : "<small>Awaiting analysis</small>")
+      }</div>${r.unmatchedCorrections?.length ? '<small>Could not match: ' + esc(r.unmatchedCorrections.map(c=>c.original+" → "+c.suggested).join(" · ")) + '</small>' : ""}</section>
     <footer><small>${cards.length} slides · ${cards.reduce((n, c) => n + cardText(c).split(/\s+/u).filter(Boolean).length, 0)} words · ${cards.filter((c) => c.attention !== "none" && !c.reviewed).length} scientific flags</small><div class="grow"></div>
     ${draft ? "<small>Revised words have estimated timing only until voiceover is generated.</small>" : ""}</footer></div>`;
 }
@@ -386,52 +392,128 @@ async function reviewAI(payload) {
     }
   }
 }
+// Provider returns exact short text anchors. All word identities and timestamps stay local.
+function canonicalQuote(text) {
+  return text.normalize("NFKC").replace(/[‘’]/g, "'").replace(/[“”]/g, '"')
+    .toLowerCase().trim().split(/\s+/u)
+    .map(w => w.replace(/^\p{P}+|\p{P}+$/gu, "") || w).join(" ");
+}
+function quoteMatches(words, quote, from = 0, to = words.length) {
+  const target = canonicalQuote(quote);
+  if (!target) return [];
+  const result = [];
+  for (let i = from; i < to; i++) {
+    let text = "";
+    for (let j = i; j < to; j++) {
+      text += (j === i ? "" : " ") + canonicalQuote(words[j].text);
+      if (text === target) { result.push([i, j + 1]); break; }
+      if (!target.startsWith(text + " ")) break;
+    }
+  }
+  return result;
+}
+function remapAnalysis(data, words) {
+  if (!Array.isArray(data.slides) || !data.slides.length || !Array.isArray(data.corrections))
+    throw Error("DeepSeek returned no complete analysis.");
+  let from = 0, rank = -1;
+  const cards = data.slides.map((s, i) => {
+    const k = sectionKinds.indexOf(s.kind);
+    if (k < rank || k < 0 || !["none","yellow","red"].includes(s.attention))
+      throw Error("Invalid section order or scientific flag.");
+    rank = k;
+    // A boundary is the gap between this scene's closing quote and the next opening quote.
+    // Either exact anchor can rescue a missing/misquoted counterpart; never guess between conflicts.
+    let end = words.length;
+    if (i < data.slides.length - 1) {
+      const closing = quoteMatches(words, s.end, from).map(([,b]) => b);
+      const next = data.slides[i+1].start || s.next;
+      const opening = next ? quoteMatches(words, next, from+1).map(([a]) => a) : [];
+      const choices = closing.length && opening.length
+        ? closing.filter(b => opening.includes(b)) : closing.length ? closing : opening;
+      const valid = [...new Set(choices)].filter(b => b > from && b < words.length && words[b].a > words[from].a);
+      if (valid.length !== 1)
+        throw Error("Cannot uniquely match scene " + (i+1) + " boundary: " + s.end + ". Original transcript retained.");
+      end = valid[0];
+    } else if (from >= words.length) {
+      throw Error("Final scene has no source words.");
+    }
+    const card = {id: uid(), kind: s.kind, attention: s.attention, words: words.slice(from, end)};
+    from = end;
+    return card;
+  });
+  if (from !== words.length) throw Error("Analysis did not cover all source words.");
+  const corrections = [], unmatched = [], occupied = new Set();
+  for (const c of data.corrections) {
+    let card = cards[c.scene - 1];
+    let matches = card ? quoteMatches(card.words, c.original) : [];
+    if (!matches.length) {
+      const global = cards.flatMap(ca => quoteMatches(ca.words, c.original).map(pair => ({ca,pair})));
+      if (global.length === 1) {
+        card = global[0].ca;
+        matches = [global[0].pair];
+      } else { unmatched.push(c); continue; }
+    }
+    if (c.context) {
+      const contexts = quoteMatches(card.words, c.context);
+      matches = matches.filter(([a,b]) => contexts.some(([x,y]) => a >= x && b <= y));
+      if (matches.length !== 1) { unmatched.push(c); continue; }
+    }
+    if (!matches.length) { unmatched.push(c); continue; }
+    for (const [a,b] of matches) {
+      const picked = card.words.slice(a,b), ids = picked.map(w => w.id);
+      if (ids.some(id => occupied.has(id))) { unmatched.push(c); continue; }
+      const original = picked.map(w => w.text).join(" ");
+      // Surrounding punctuation belongs to the source, not the suggested spelling.
+      let suggested = c.suggested;
+      const lead = original.match(/^\p{P}+/u)?.[0] || "";
+      const tail = original.match(/\p{P}+$/u)?.[0] || "";
+      if (lead && !/^\p{P}/u.test(suggested)) suggested = lead + suggested;
+      if (tail && !/\p{P}$/u.test(suggested)) suggested += tail;
+      if (original === suggested) continue;
+      ids.forEach(id => occupied.add(id));
+      corrections.push({id: uid(), ids, original, suggested, kind: b-a > 1 ? "merge" : "replace", status: "pending"});
+    }
+  }
+  return {cards, corrections, unmatched};
+}
+
 async function analyzeReview() {
+  if (reviewRequest) return;
   if (review().draftActive && review().draft)
     return toast("Switch to Recorded to analyze source words.");
+  const owner = P.id;
   const words = review().cards.flatMap((c) => c.words);
   try {
     const data = await reviewAI({
       mode: "analyze",
-      tokens: words.map((w) => ({ id: w.id, text: w.text })),
+      transcript: words.map(w => w.text).join(" "),
       language: media.raw?.language || P.config.lang,
       vocabulary: P.config.terms,
     });
-    let from = 0;
-    const cards = data.slides.map((s) => {
-      const last = words.findIndex((w) => w.id === s.last);
-      if (words[from]?.id !== s.first || last < from)
-        throw Error("Invalid slide boundaries.");
-      const c = {
-        id: uid(),
-        kind: s.kind,
-        attention: s.attention,
-        words: words.slice(from, last + 1),
-      };
-      from = last + 1;
-      return c;
-    });
-    if (from !== words.length) throw Error("Analysis omitted words.");
-    const corrections = data.corrections.map((c) => ({
-      ...c,
-      id: uid(),
-      status: "pending",
-      original: c.ids
-        .map((id) => words.find((w) => w.id === id).text)
-        .join(" "),
-    }));
-    if (
-      review().cards.some((c) => c.reviewed) &&
-      !confirm("Replace the proposed slide boundaries and scientific flags?")
-    )
-      return;
+    const mapped = remapAnalysis(data, words);
+    if (review().cards.some((c) => c.reviewed) &&
+        !confirm("Replace the proposed slide boundaries and scientific flags?")) return;
     reviewEdit(() => {
-      review().cards = cards;
-      review().corrections = corrections;
+      review().cards = mapped.cards;
+      review().corrections = mapped.corrections;
+      review().unmatchedCorrections = mapped.unmatched;
+      review().analysisState = "complete";
+      review().lastAnalysis = data;
+      delete review().analysisError;
     });
+    await save();
   } catch (e) {
-    if (e.name !== "AbortError") toast(e.message);
+    if (e.name !== "AbortError" && reviewing() && P.id === owner) {
+      review().analysisError = "Analysis failed: " + e.message + " Previous scenes and corrections retained.";
+      changed();
+      renderReview();
+      toast(e.message);
+    }
   }
+}
+function showAnalysisDetails() {
+  show("DeepSeek analysis response", `<p>One request · plain transcript in · scene quotes and corrections out. Timing is mapped locally.</p>
+    <textarea readonly rows="24" aria-label="DeepSeek JSON response">${esc(JSON.stringify(review().lastAnalysis, null, 2))}</textarea>`);
 }
 function locateCorrection(id) {
   const c = review().corrections.find((c) => c.id === id);
@@ -654,22 +736,27 @@ async function narrationSettings() {
   const cfg = await api("narration/settings");
   show(
     "DeepSeek settings",
-    `<p>When enabled, transcript text and relevant vocabulary are sent to DeepSeek; audio and illustrations remain local.</p>
-    <label>Enable analysis<input type=checkbox role=switch id="aiEnabled" ${cfg.enabled ? "checked" : ""}></label>
+    `<p>DeepSeek analyzes the complete readable transcript automatically after import. Word timestamps, audio and artwork stay local.</p>
     <label>API key <input id="aiKey" type=password autocomplete="off" placeholder="${cfg.configured ? "Configured · leave blank to retain" : "Enter your DeepSeek API key"}" ${cfg.environment ? "disabled" : ""}></label>
     <label>Model<input id="aiModel" value="${esc(cfg.model)}"></label>
-    <label>Remove stored key<input id="clearAIKey" type=checkbox role=switch ${cfg.environment ? "disabled" : ""}></label>
-    <small>Key is stored in a local protected file, not in projects; DEEPSEEK_API_KEY environment variable takes precedence.</small>
-    <div class="row">${btn("Save", "saveNarrationSettings()", "primary")}${btn("Save & test", "saveNarrationSettings(true)")}</div>`,
+    <label>Analysis prompt<textarea id="analysisPrompt" rows="12">${esc(cfg.analysis_prompt)}</textarea></label>
+    <label>Regeneration prompt<textarea id="rewritePrompt" rows="8">${esc(cfg.rewrite_prompt)}</textarea></label>
+    <small>Keep the JSON output schema in each prompt. Changes persist across projects and upgrades.</small>
+    <div class="row">${btn("Reset prompts", "resetNarrationPrompts()")}${btn("Save", "saveNarrationSettings()", "primary")}${btn("Save & test", "saveNarrationSettings(true)")}</div>`,
   );
+}
+async function resetNarrationPrompts() {
+  const cfg = await api("narration/settings");
+  $("analysisPrompt").value = cfg.default_analysis_prompt;
+  $("rewritePrompt").value = cfg.default_rewrite_prompt;
 }
 async function saveNarrationSettings(test = false) {
   try {
-    let d = await api("narration/settings", {
-      enabled: $("aiEnabled").checked,
+    await api("narration/settings", {
       model: $("aiModel").value,
       key: $("aiKey").value,
-      clear_key: $("clearAIKey").checked,
+      analysis_prompt: $("analysisPrompt").value,
+      rewrite_prompt: $("rewritePrompt").value,
     });
     $("aiKey").value = "";
     $("modal").close();

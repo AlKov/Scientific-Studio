@@ -39,36 +39,18 @@ const { chromium } = require("playwright"),
       let d = route.request().postDataJSON();
       req = d;
       if (d.mode === "analyze") {
-        const t = d.tokens;
+        assert.equal(d.transcript, "metamine aceta minophen works. Portal vein carries blood. A closing point.");
+        assert.equal(d.tokens, undefined);
         return route.fulfill({
           json: {
             slides: [
-              {
-                kind: "intro",
-                first: t[0].id,
-                last: t[3].id,
-                attention: "none",
-              },
-              {
-                kind: "main",
-                first: t[4].id,
-                last: t[7].id,
-                attention: "yellow",
-              },
-              {
-                kind: "outro",
-                first: t[8].id,
-                last: t.at(-1).id,
-                attention: "none",
-              },
+              {kind:"intro",end:"metamine aceta minophen works.",attention:"none"},
+              {kind:"main",end:"Portal vein carries blood.",attention:"yellow"},
+              {kind:"outro",end:"A closing point.",attention:"none"},
             ],
             corrections: [
-              { ids: [t[0].id], suggested: "metformin", kind: "replace" },
-              {
-                ids: [t[1].id, t[2].id],
-                suggested: "acetaminophen",
-                kind: "merge",
-              },
+              {scene:1,original:"metamine",suggested:"metformin"},
+              {scene:1,original:"aceta minophen",suggested:"acetaminophen"},
             ],
           },
         });
