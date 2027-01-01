@@ -890,3 +890,238 @@ input[role="switch"]:checked::after {
   background:
     radial-gradient(circle at 11px 5px, white 3px, transparent 4px), var(--teal);
 }
+
+/* Narration Studio: compact word islands, white cards, mint structure. */
+#review {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  min-width: 700px;
+  background: #fff;
+  overflow: hidden;
+}
+.reviewTop {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.reviewActions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 20px;
+  border-bottom: 1px solid #d8e9e4;
+}
+.reviewActions h2 {
+  margin: 0;
+  font-size: 20px;
+}
+.reviewStatus {
+  padding: 0 20px;
+  color: #35665e;
+  min-height: 4px;
+}
+.reviewStatus:not(:empty) {
+  padding: 8px 20px;
+}
+.reviewColumns {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  flex: 1;
+  min-height: 0;
+  padding: 14px 18px;
+}
+.reviewColumn {
+  background: #edf7f3;
+  border: 1px solid #c4dfd4;
+  border-radius: 10px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.reviewColumn > header,
+.reviewCard > header,
+.correctionTray > header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px;
+}
+.reviewColumn > header {
+  color: #155c50;
+  border-bottom: 1px solid #c4dfd4;
+}
+.reviewColumn button img,
+.reviewCard button img,
+.correctionTray button img {
+  width: 15px;
+  height: 15px;
+}
+.reviewCards {
+  padding: 10px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.reviewCard {
+  background: white;
+  border: 1px solid #c7dcd5;
+  border-radius: 8px;
+  padding: 7px;
+  overflow-wrap: anywhere;
+}
+.reviewCard.flag-yellow {
+  border: 2px solid #dda544;
+  background: #fffaf0;
+}
+.reviewCard.flag-red {
+  border: 2px solid #ca5858;
+  background: #fff6f6;
+}
+.reviewCard header b {
+  font-size: 13px;
+  white-space: nowrap;
+}
+.attention {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: #80501d;
+}
+.attention img {
+  width: 15px;
+  height: 15px;
+}
+.reviewWords,
+.draftText {
+  padding: 6px;
+  line-height: 1.95;
+  font-size: 14px;
+}
+.wordIsland,
+.words .wordIsland {
+  display: inline-block;
+  margin: 2px 1px;
+  padding: 1px 5px;
+  border: 1px solid #80bfae;
+  border-radius: 7px;
+  color: #195a50;
+  background: #d9f2ea;
+  cursor: grab;
+  line-height: 1.45;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.wordIsland:active {
+  cursor: grabbing;
+}
+.wordIsland.lit,
+.words .wordIsland.lit,
+.token.lit {
+  background: #ffdfba !important;
+  color: #754313 !important;
+  border: 1px solid #cb863e !important;
+}
+.wordIsland.wordGrouped,
+.token.wordGrouped {
+  box-shadow: inset 0 -2px #176b5a;
+  border-color: #176b5a;
+}
+.wordIsland.editingWord,
+.token.editingWord {
+  cursor: text;
+  background: white !important;
+  outline: 2px solid #269c87;
+  user-select: text;
+}
+body.optionEditing .wordIsland,
+body.optionEditing .token {
+  cursor: text;
+}
+.reviewCardFoot {
+  display: flex;
+  flex-direction: column;
+  padding: 5px;
+  border-top: 1px solid #edf3ef;
+  gap: 4px;
+}
+.reviewCardFoot label {
+  font-size: 11px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.reviewCardFoot select {
+  max-width: 100%;
+  font-size: 12px;
+  padding: 3px;
+}
+.emptyReview {
+  color: #648078;
+  font-size: 13px;
+  text-align: center;
+}
+.correctionTray {
+  border-top: 1px solid #c4dfd4;
+  padding: 4px 18px 12px;
+  max-height: 25vh;
+  overflow: auto;
+}
+.correctionChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.correctionChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  border: 1px solid #a9cbbb;
+  border-radius: 8px;
+  background: #e1f2eb;
+}
+.correctionChip button {
+  background: transparent;
+  border: 0;
+  padding: 4px;
+  min-height: 0;
+  color: #285c4f;
+}
+#review footer {
+  display: flex;
+  align-items: center;
+  padding: 6px 18px;
+  border-top: 1px solid #d8e9e4;
+  flex: none;
+}
+.rewriteComparison {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  max-height: 55vh;
+  overflow: auto;
+}
+.rewriteComparison p {
+  white-space: pre-wrap;
+}
+.wordLinked {
+  outline: 1px solid #8061b6;
+  outline-offset: -2px;
+}
+.token {
+  position: absolute;
+  display: block;
+  box-sizing: border-box;
+  line-height: 23px;
+  user-select: none;
+}
+.token.editingWord {
+  min-width: 80px;
+  z-index: 4;
+  overflow: visible;
+}

@@ -200,53 +200,64 @@ function sceneProperties() {
   );
 }
 function groupPhrase() {
-  if (!phrase.length) return;
-  if (phrase[0].expression || phrase.some((w) => !place().words.includes(w))) {
-    let key = phrase[0].expression;
-    return edit(() => {
-      if (key) {
-        for (let w of P.seq.flatMap((q) => q.words))
-          if (w.expression === key) {
-            delete w.expression;
-            delete w.ordinal;
-          }
-      } else {
-        let id = uid();
-        phrase.forEach((w, i) => {
-          w.expression = id;
-          w.ordinal = i;
-        });
+  const all = P.seq.flatMap((q) => q.words),
+    picked = all.filter((w) => phrase.includes(w));
+  if (
+    picked.length < 2 ||
+    picked.some((w, i) => all.indexOf(w) !== all.indexOf(picked[0]) + i)
+  )
+    return toast("Select consecutive words.");
+  edit(() => {
+    const id = uid(),
+      old = new Set(picked.map((w) => w.expression).filter(Boolean));
+    all.forEach((w) => {
+      if (old.has(w.expression)) {
+        delete w.expression;
+        delete w.ordinal;
       }
     });
-  }
-  let i = place().words.indexOf(phrase[0]);
-  if (i < 0) return;
-  if (phrase.length === 1 && !phrase[0].members)
-    return toast("Shift-click consecutive words first.");
+    picked.forEach((w, i) => {
+      w.expression = id;
+      w.ordinal = i;
+    });
+    phrase = picked;
+  });
+}
+function ungroupPhrase() {
+  const all = P.seq.flatMap((q) => q.words),
+    keys = new Set(phrase.map((w) => w.expression).filter(Boolean));
   edit(() => {
-    let w = phrase[0],
-      last = phrase.at(-1);
-    let next =
-      phrase.length === 1
-        ? w.members
-        : [
-            {
-              ...w,
-              ids: phrase.flatMap((v) => v.ids),
-              members: phrase.map((v) => ({
-                ...v,
-                a: v.a - w.a,
-                b: v.b - w.a,
-              })),
-              text: phrase.map((v) => v.text).join(" "),
-              b: last.b,
-              br: last.br,
-            },
-          ];
-    if (phrase.length === 1)
-      next = next.map((v) => ({ ...v, a: v.a + w.a, b: v.b + w.a }));
-    place().words.splice(i, phrase.length, ...next);
-    phrase = next;
+    all.forEach((w) => {
+      if (keys.has(w.expression)) {
+        delete w.expression;
+        delete w.ordinal;
+      }
+    });
+    // Expand older compound groups without changing source times.
+    for (const p of P.seq) {
+      for (let i = p.words.length - 1; i >= 0; i--) {
+        let w = p.words[i];
+        if (phrase.includes(w) && w.members) {
+          p.words.splice(
+            i,
+            1,
+            ...w.members.map((v) => ({ ...v, a: v.a + w.a, b: v.b + w.a })),
+          );
+        }
+      }
+    }
+    phrase = [];
+  });
+}
+function mergePhrase() {
+  const p = P.seq.find((q) => q.words.includes(phrase[0])),
+    j = p?.words.indexOf(phrase[0]);
+  if (!p || phrase.length < 2 || phrase.some((w, k) => p.words[j + k] !== w))
+    return toast("Select consecutive words within one scene.");
+  edit(() => {
+    let w = mergeTokens(phrase, phrase.map((v) => v.text).join(""));
+    p.words.splice(j, phrase.length, w);
+    phrase = [w];
   });
 }
 function phraseMenu(e, i, j) {
@@ -255,14 +266,12 @@ function phraseMenu(e, i, j) {
   let n = document.createElement("div");
   n.className = "popover";
   n.style.left = Math.min(innerWidth - 245, e.clientX) + "px";
-  n.style.top = Math.min(innerHeight - 70, e.clientY) + "px";
+  n.style.top = Math.min(innerHeight - 125, e.clientY) + "px";
   n.innerHTML =
-    btn(
-      phrase[0]?.expression || (phrase.length === 1 && phrase[0]?.members)
-        ? "Ungroup phrase"
-        : "Group phrase",
-      "groupPhrase()",
-    ) + btn("Correct", "correct()");
+    btn("Group", "groupPhrase()") +
+    btn("Ungroup", "ungroupPhrase()") +
+    btn("Merge words", "mergePhrase()") +
+    btn("Edit word", "correct()");
   document.body.append(n);
   document.addEventListener("click", () => n.remove(), { once: true });
 }

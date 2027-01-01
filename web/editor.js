@@ -16,7 +16,7 @@ function editor() {
   $("app").innerHTML =
     `<header class="top">${ib("orbit", "Projects", "home()")}<input id="project" aria-label="Project name" onchange="edit(()=>P.name=this.value||'Untitled')"><div id="sceneActions" class=row></div><small id="state">Saved</small>
 ${ib("undo-2", "Undo", "historyMove(past,future)")}${ib("redo-2", "Redo", "historyMove(future,past)")}<div class="grow"></div>
-${btn("Save", "save()", "", "save")}${btn("Save As", "saveAs()")}${ib("folder-open", "Project location", "storageInfo()")}${btn("Asset Library", "library(null,false,true)")}${btn("Settings", "settings()", "", "settings-2")}${btn("Preview", "preview()", "", "play")}${btn("Export", "exportDialog()", "primary", "download")}</header>
+${video() ? btn("Narration", "openReview()", "", "file-text") : ""}${btn("Save", "save()", "", "save")}${btn("Save As", "saveAs()")}${ib("folder-open", "Project location", "storageInfo()")}${btn("Asset Library", "library(null,false,true)")}${btn("Settings", "settings()", "", "settings-2")}${btn("Preview", "preview()", "", "play")}${btn("Export", "exportDialog()", "primary", "download")}</header>
 <div class="body"><aside id="left"><header><b>${video() ? "Narrative" : "Pages"}</b>${ib("plus", "Add scene", "addScene()")}</header><div id="merge"></div><section id="nav"></section><div id="phrase"></div></aside>
 <section id="center"><div id="context"></div><div class="middle"><div id="tools"></div><div id="viewport"><div id="board"><span id="sceneTitle" ondblclick="renameScene()"></span></div><div id="caption"></div></div></div>
 <footer>${ib("panel-left", "Toggle narrative", "toggle('left')")}<small id="formatLabel"></small><div class="grow"></div>${ib("minus", "Zoom out", "zoomBy(.8)")}<span id="zoom"></span>${ib("plus", "Zoom in", "zoomBy(1.25)")}${btn("Fit", "zoom=1;fit()")}<div class="grow"></div>${ib("panel-right", "Toggle inspector", "toggle('right')")}</footer></section>
@@ -208,7 +208,7 @@ function nav() {
         p,
         i,
       ) => `<article id="nav${i}" class="${sceneSelected(i) ? "chosen" : ""}"><div class="head" ${dragAttrs(i)} onclick="markScene(${i},event)"><img draggable=false src="${thumbs[p.ref]}"><div><b>${esc(sceneName(i))}</b><small>${video() ? stamp(start(i)) + " · " + round(p.d) + " s" : ""}</small></div></div>
-<div class="words">${p.words.map((w, j) => '<span oncontextmenu="phraseMenu(event,' + i + "," + j + ')" draggable=true ondragstart="dragPhrase(event,' + i + "," + j + ')" onclick="hitWord(' + i + "," + j + ',event)" class="' + (phrase.includes(w) || (i === idx && list().some((o) => o.ids?.some((k) => w.ids.includes(k)))) ? "lit" : "") + '">' + esc(w.text) + "</span>" + ("\n".repeat(Math.min(10, w.br || 0)) || " ")).join("")}</div></article>`,
+<div class="words">${p.words.map((w, j) => '<span tabindex="0" data-word="' + j + '" oncontextmenu="phraseMenu(event,' + i + "," + j + ')" draggable=true ondragstart="dragPhrase(event,' + i + "," + j + ')" onclick="hitWord(' + i + "," + j + ',event)" onkeydown="if(event.key===&quot;Enter&quot;){event.preventDefault();inlineWord(this,' + i + "," + j + ')}" class="wordIsland ' + (phrase.includes(w) ? "lit " : "") + (w.expression ? "wordGrouped " : "") + (i === idx && list().some((o) => o.ids?.some((k) => w.ids.includes(k))) ? "wordLinked" : "") + '">' + esc(w.text) + "</span>" + ("\n".repeat(Math.min(10, w.br || 0)) || " ")).join("")}</div></article>`,
     )
     .join("");
   $("phrase").innerHTML = phrase.length
@@ -217,14 +217,12 @@ function nav() {
         ? round(phrase[0].a) + " – " + round(phrase.at(-1).b) + " s · "
         : "") +
       'Drag to canvas</small><div class="row">' +
-      (phrase.length > 1 || phrase[0].members
-        ? btn(
-            phrase[0].expression || phrase.length === 1
-              ? "Ungroup phrase"
-              : "Group phrase",
-            "groupPhrase()",
-            "active",
-          )
+      (phrase.length > 1
+        ? btn("Group phrase", "groupPhrase()") +
+          btn("Merge words", "mergePhrase()")
+        : "") +
+      (phrase.some((w) => w.expression || w.members)
+        ? btn("Ungroup phrase", "ungroupPhrase()")
         : "") +
       btn("Correct", "correct()") +
       (buffer ? btn("Replay", "replay()") : "") +
@@ -232,16 +230,26 @@ function nav() {
     : "<small>Shift-click to select a phrase. Drag words onto the canvas.</small>";
 }
 function hitWord(i, j, e) {
+  if (e.altKey) {
+    inlineWord(e.currentTarget, i, j, e);
+    return;
+  }
   let key = i + "-" + j,
     now = performance.now(),
-    twice = key === lastWord && now - lastWordTime < 450 && !e.shiftKey;
+    twice =
+      key === lastWord &&
+      now - lastWordTime < 450 &&
+      !e.shiftKey &&
+      !e.metaKey &&
+      !e.ctrlKey;
   lastWordTime = now;
   lastWord = key;
-  wordClick(i, j, e);
   if (twice) {
     lastWord = null;
-    correct();
+    inlineWord(e.currentTarget, i, j, e);
+    return;
   }
+  wordClick(i, j, e);
 }
 let transfer;
 function transcriptPosition(w) {
@@ -283,6 +291,9 @@ function dragPhrase(e, i, j) {
       .flatMap((p) => p.words)
       .filter((v) => v.expression === w.expression)
       .sort((a, b) => a.ordinal - b.ordinal);
+  let all = P.seq.flatMap((p) => p.words);
+  if (words.some((v, j) => all.indexOf(v) !== all.indexOf(words[0]) + j))
+    words = [w];
   let pos = transcriptPosition(words[0]);
   if (!pos) {
     e.preventDefault();
@@ -586,6 +597,7 @@ function until(v) {
 window.onkeydown = (e) => {
   if (
     transfer ||
+    reviewing() ||
     !P ||
     $("modal").open ||
     /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)
@@ -613,7 +625,13 @@ window.onkeydown = (e) => {
           copy();
           paste();
         },
-        g: e.shiftKey ? groupPhrase : group,
+        g: phrase.length
+          ? e.altKey
+            ? mergePhrase
+            : e.shiftKey
+              ? ungroupPhrase
+              : groupPhrase
+          : group,
         a: () => {
           sel = objects()
             .filter((o) => !o.lock && !o.hidden)
@@ -653,3 +671,13 @@ function storageInfo() {
       btn("Download .studio backup", "backup()"),
   );
 }
+
+window.addEventListener("keydown", (e) => {
+  if (e.altKey) document.body.classList.add("optionEditing");
+});
+window.addEventListener("keyup", (e) => {
+  if (!e.altKey) document.body.classList.remove("optionEditing");
+});
+window.addEventListener("blur", () =>
+  document.body.classList.remove("optionEditing"),
+);

@@ -215,6 +215,7 @@ function dims() {
 }
 async function home() {
   document.body.append($("notice"));
+  cancelReviewRequest();
   if (P && dirty) await save();
   P = null;
   stop();
@@ -346,12 +347,18 @@ async function createDoc() {
       wpm,
       config,
       media: { ...d, raw },
+      ...(mode === "Video" ? { review: seedReview([p]) } : {}),
     });
     changed();
     await save();
+    if (P.review?.pending) {
+      const provider = await api("narration/settings").catch(() => null);
+      if (provider?.enabled && provider.configured) await analyzeReview();
+    }
   } catch (e) {
-    $("status").textContent = e.message;
-    $("create").disabled = false;
+    if ($("status")) $("status").textContent = e.message;
+    else toast(e.message);
+    if ($("create")) $("create").disabled = false;
   }
 }
 async function openDoc(id, previous = false) {
@@ -405,7 +412,8 @@ async function loadDoc(d) {
   dirty = false;
   tool = "Select";
   $("modal").close();
-  editor();
+  if (P.review?.pending) openReview();
+  else editor();
 }
 function snap() {
   return { P: clone(P), idx, t, sel: [...sel] };
@@ -455,7 +463,7 @@ function save() {
     .then(() => {
       if (rev === revision && P?.id === d.id) {
         dirty = false;
-        $("state").textContent = "Saved";
+        if ($("state")) $("state").textContent = "Saved";
       }
     });
   saving = saving.catch((e) => {

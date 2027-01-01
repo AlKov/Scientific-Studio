@@ -186,6 +186,60 @@ def preferences():
         row=c.execute("select doc from preferences where id=1").fetchone()
     return dict(settings=json.loads(row[0]) if row else {},location=str(root/'studio.db'))
 
+# Keep AI credentials separate from preferences, projects and portable backups.
+def narration_config():
+    from narration_provider import MODEL, ANALYZE, REWRITE
+    file = root / "narration-provider.json"
+    d = json.loads(file.read_text()) if file.exists() else {}
+    return {"key": os.getenv("DEEPSEEK_API_KEY") or d.get("key", ""),
+            "model": d.get("model", MODEL), "enabled": True,
+            "analysis_prompt": d.get("analysis_prompt") or ANALYZE,
+            "rewrite_prompt": d.get("rewrite_prompt") or REWRITE}
+
+@app.route("/narration/settings", methods=["GET", "POST"])
+def narration_settings():
+    from narration_provider import ANALYZE, REWRITE
+    d = narration_config()
+    if request.method == "POST":
+        v = request.json
+        if not isinstance(v, dict):
+            abort(400)
+        if v.get("clear_key") and not os.getenv("DEEPSEEK_API_KEY"):
+            d["key"] = ""
+        elif v.get("key") and not os.getenv("DEEPSEEK_API_KEY"):
+            d["key"] = str(v["key"]).strip()
+        model = str(v.get("model", d["model"])).strip()
+        if not re.fullmatch(r"[a-zA-Z0-9_.-]{1,80}", model):
+            raise ValueError("Invalid model ID")
+        d.update(model=model, enabled=True)
+        for field in ("analysis_prompt", "rewrite_prompt"):
+            if field in v:
+                prompt = v[field]
+                if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 40000:
+                    raise ValueError("Invalid editorial prompt")
+                d[field] = prompt
+        saved = dict(d)
+        if os.getenv("DEEPSEEK_API_KEY"):
+            stored = root / "narration-provider.json"
+            saved["key"] = json.loads(stored.read_text()).get("key", "") if stored.exists() else ""
+        fd, name = tempfile.mkstemp(dir=root, prefix=".narration-")
+        with os.fdopen(fd, "w") as f:
+            json.dump(saved, f)
+        os.replace(name, root / "narration-provider.json")
+    return {"configured": bool(d["key"]), "model": d["model"],
+            "enabled": True, "environment": bool(os.getenv("DEEPSEEK_API_KEY")),
+            "analysis_prompt": d["analysis_prompt"], "rewrite_prompt": d["rewrite_prompt"],
+            "default_analysis_prompt": ANALYZE, "default_rewrite_prompt": REWRITE}
+
+@app.post("/narration/ai")
+def narration_ai():
+    from narration_provider import perform
+    d = narration_config()
+    payload = request.json
+    if not isinstance(payload, dict):
+        abort(400)
+    return perform(payload, d["key"], d["model"], analysis_prompt=d["analysis_prompt"], rewrite_prompt=d["rewrite_prompt"])
+
 @app.post("/folder")
 def folder():
     import platform

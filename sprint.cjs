@@ -61,7 +61,9 @@ const dir = "evidence/sprint/",
     await p.setInputFiles("#file", dir + "Sections.wav");
     await p.fill("#lang", "en");
     await click("Create project");
-    await p.waitForSelector("#board", { timeout: 90000 });
+    await p.waitForSelector("#review", { timeout: 90000 });
+    await click("Create video");
+    await p.waitForSelector("#board");
     await p.waitForFunction(() => P && !dirty);
     assert.ok(request.includes("Osmosis"));
     console.log(await run(() => P.seq.map((p) => [p.d, p.words.length])));
@@ -75,14 +77,18 @@ const dir = "evidence/sprint/",
     );
     let words = p.locator("#nav0 .words span");
     await words.first().click();
-    p.once("dialog", (d) => d.accept("Water"));
     await click("Correct");
+    await p.locator(".editingWord").fill("Water");
+    await p.keyboard.press("Enter");
     await words.nth(1).click({ modifiers: ["Shift"] });
     await click("Group phrase");
-    assert.equal(await run(() => phrase[0].ids.length), 2);
+    assert.equal(await run(() => phrase.length), 2);
+    assert.ok(await run(() => phrase[0].expression === phrase[1].expression));
     await click("Ungroup phrase");
-    await p.keyboard.press("Control+Shift+g");
-    assert.ok(await run(() => phrase[0].members.length === 2));
+    await words.first().click();
+    await words.nth(1).click({ modifiers: ["Shift"] });
+    await p.keyboard.press("Control+g");
+    assert.ok(await run(() => phrase[0].expression === phrase[1].expression));
     await shot("G2");
     await run(() => {
       t = 7;
@@ -307,6 +313,8 @@ const dir = "evidence/sprint/",
     await click("Video");
     await p.selectOption("#preset", "9:16");
     await click("Create project");
+    await p.waitForSelector("#review");
+    await click("Create video");
     await p.waitForSelector("#board");
     await run(() => {
       duration(1);

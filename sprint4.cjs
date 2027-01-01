@@ -1,0 +1,77 @@
+const {chromium}=require("playwright"), assert=require("node:assert/strict"), fs=require("fs"), vm=require("vm");
+const source=fs.readFileSync("fixtures/long-narration.txt","utf8").trim();
+const result=JSON.parse(fs.readFileSync("fixtures/long-analysis-response.json","utf8"));
+// Exact recorded response from one live DeepSeek request to 2,534-word synthetic narration.
+const words=source.split(/\s+/).map((text,i)=>({id:String(i),text,a:i*.5,b:(i+1)*.5}));
+const ctx=vm.createContext({window:{addEventListener(){}},uid:(()=>{let n=0;return()=>String(++n)})(), words, result});
+vm.runInContext(fs.readFileSync("web/review.js","utf8"),ctx);
+const mapped=vm.runInContext("remapAnalysis(result,words)",ctx);
+assert.equal(mapped.cards.length,33);
+assert.equal(mapped.cards.filter(c=>c.kind==="intro").length,18);
+assert.equal(mapped.cards.filter(c=>c.kind==="main").length,8);
+assert.equal(mapped.cards.filter(c=>c.kind==="outro").length,7);
+assert.deepEqual(JSON.parse(JSON.stringify(mapped.cards.flatMap(c=>c.words))),words);
+assert.equal(mapped.corrections.length,6);
+assert.equal(mapped.unmatched.length,0);
+assert.deepEqual(JSON.parse(JSON.stringify(mapped.cards.filter(c=>c.attention!=="none").map(c=>c.attention))),["red","yellow"]);
+assert.ok(mapped.cards.find(c=>c.kind==="main").words.map(w=>w.text).join(" ").startsWith("Now let's finally talk about"));
+assert.ok(mapped.cards.find(c=>c.kind==="outro").words[0].text==="The");
+ctx.bad={slides:[{kind:"intro",attention:"none",end:"not present"},{kind:"main",attention:"none",start:"also absent",end:"last"}],corrections:[]};
+assert.throws(()=>vm.runInContext("remapAnalysis(bad,words)",ctx),/Cannot uniquely match/);
+ctx.rescue={slides:[{kind:"intro",attention:"none",end:"not present"},{kind:"main",attention:"none",start:"Now let's finally talk about",end:"final words"}],corrections:[]};
+assert.equal(vm.runInContext("remapAnalysis(rescue,words).cards[1].words[0].text",ctx),"Now");
+ctx.repeatWords=["a","repeat","a","repeat","final"].map((text,i)=>({text,id:String(i),a:i,b:i+1}));
+ctx.repeat={slides:[{kind:"intro",attention:"none",end:"a repeat"},{kind:"main",attention:"none",start:"final",end:"final"}],corrections:[]};
+assert.equal(vm.runInContext("remapAnalysis(repeat,repeatWords).cards[0].words.length",ctx),4);
+console.log("Local mapping: 33 scenes, all words/times retained, 6 corrections, 2 flags, repeated/invalid/alternative anchors PASS.");
+(async()=>{
+  const browser=await chromium.launch({executablePath:process.env.CHROME||"/usr/bin/chromium",args:["--no-sandbox"]});
+  const p=await browser.newPage({viewport:{width:1440,height:950}});
+  p.setDefaultTimeout(20000);
+  const click=label=>p.getByRole("button",{name:label,exact:true}).first().click();
+  let requests=0, bad=false;
+  try {
+    await p.goto(process.env.STUDIO_URL||"http://127.0.0.1:8765");
+    await p.waitForSelector(".logo");
+    await click("Paste text"); await p.fill("#script",source); await click("Continue");
+    await p.getByRole("radio",{name:"Video"}).click();
+    await p.route("**/narration/settings",r=>r.request().method()==="GET"?r.fulfill({json:{configured:true,enabled:true}}):r.continue());
+    await p.route("**/narration/ai",r=>{
+      requests++;
+      const d=r.request().postDataJSON();
+      assert.equal(d.mode,"analyze");
+      assert.equal(d.transcript,words.map(w=>w.text).join(" "));
+      assert.ok(!d.tokens&&!d.words&&!d.timestamps);
+      return bad?r.fulfill({status:400,body:"DeepSeek response was truncated"}):r.fulfill({json:result});
+    });
+    await click("Create project");
+    await p.waitForFunction(()=>review().analysisState==="complete");
+    assert.equal(requests,1);
+    assert.equal(await p.locator(".reviewColumn").nth(0).locator(".reviewCard").count(),18);
+    assert.equal(await p.locator(".reviewColumn").nth(1).locator(".reviewCard").count(),8);
+    assert.equal(await p.locator(".reviewColumn").nth(2).locator(".reviewCard").count(),7);
+    assert.equal(await p.locator(".correctionChip").count(),6);
+    assert.equal(await p.locator(".flag-red,.flag-yellow").count(),2);
+    if(process.env.STUDIO_CAPTURE) await p.screenshot({path:process.env.STUDIO_CAPTURE+"/long-review.png"});
+    await click("Analysis details");
+    assert.equal(JSON.parse(await p.locator("textarea[aria-label='DeepSeek JSON response']").inputValue()).slides.length,33);
+    await p.getByRole("button",{name:"Close",exact:true}).click();
+    bad=true; await click("Analyze");
+    await p.waitForFunction(()=>review().analysisError?.includes("truncated"));
+    assert.equal(await p.locator(".reviewCard").count(),33);
+    assert.equal(await p.locator(".correctionChip").count(),6);
+    assert.equal(requests,2); // no automatic retries
+    bad=false; await click("Analyze");
+    await p.waitForFunction(()=>!review().analysisError);
+    assert.equal(requests,3);
+    await click("Approve all");
+    assert.equal(await p.locator(".correctionChip").count(),0);
+    const duration=await p.evaluate(()=>review().duration);
+    p.on("dialog",d=>d.accept());
+    await click("Create video");
+    await p.waitForSelector("#board");
+    assert.equal(await p.evaluate(()=>P.seq.length),33);
+    assert.ok(Math.abs(await p.evaluate(()=>total())-duration)<1e-6);
+    console.log("Browser: automatic analysis, 3 columns, corrections, flags, retained results after explicit failure, and 33-scene timeline PASS.");
+  } finally{await browser.close()}
+})().catch(e=>{console.error(e);process.exitCode=1});
